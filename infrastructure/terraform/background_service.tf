@@ -117,8 +117,9 @@ resource "aws_ecs_task_definition" "background" {
       memoryReservation = 512
       essential         = true
       workingDirectory  = "/app"
-      entryPoint        = ["/bin/sh", "-c"]
-      command           = ["./cloud-startup.sh"]
+      # exec makes the script PID 1, the process ECS sends SIGTERM to on stop.
+      entryPoint = ["/bin/sh", "-c"]
+      command    = ["exec ./cloud-startup.sh"]
 
       # No port mappings - background service doesn't serve HTTP
 
@@ -235,7 +236,7 @@ resource "aws_ecs_task_definition" "background" {
         },
         {
           name  = "CORS_ORIGINS"
-          value = "*"
+          value = local.cors_origins
         },
         {
           name  = "PYTHONUNBUFFERED"
@@ -251,7 +252,7 @@ resource "aws_ecs_task_definition" "background" {
         },
         {
           name  = "STRIPE_CALLBACK_URL"
-          value = "${var.frontend_protocol}://${local.effective_frontend_domain}"
+          value = local.canonical_origin
         },
         {
           name  = "STRIPE_SECRET_KEY"
@@ -318,7 +319,7 @@ resource "aws_ecs_task_definition" "background" {
         # Sign-in link used in the lifecycle emails
         {
           name  = "FRONTEND_URL"
-          value = "${var.frontend_protocol}://${local.effective_frontend_domain}"
+          value = local.canonical_origin
         },
       ]
       mountPoints = [
