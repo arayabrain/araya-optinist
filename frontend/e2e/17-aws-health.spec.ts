@@ -290,8 +290,9 @@ function bucketExists(bucket: string): boolean {
 
 // The per-user bucket prefix is a Terraform variable, and production's has no
 // environment segment, so it is read from the task definitions the backend
-// runs with instead of being built from the environment name. Every tier gets
-// the same variable, so one value across them is part of the contract.
+// runs with instead of being built from the environment name. Every tier must
+// carry it, with one value across them: a tier without it names buckets by the
+// backend's default prefix instead.
 function userBucketPrefix(): string {
   const taskDefinitions = awsJson<string[]>(
     `ecs describe-services --cluster ${CLUSTER} --services ${SERVICES.join(" ")} ` +
@@ -301,13 +302,15 @@ function userBucketPrefix(): string {
     SERVICES.length,
   )
   const prefixes = new Set(
-    taskDefinitions.flatMap((arn) =>
-      awsJson<string[]>(
+    taskDefinitions.flatMap((arn) => {
+      const values = awsJson<string[]>(
         `ecs describe-task-definition --task-definition ${arn} ` +
           `--query 'taskDefinition.containerDefinitions[].environment[] | ` +
           `[?name==\`S3_USER_BUCKET_PREFIX\`].value'`,
-      ),
-    ),
+      )
+      expect(values, `S3_USER_BUCKET_PREFIX in ${arn}`).not.toHaveLength(0)
+      return values
+    }),
   )
   expect(
     [...prefixes],
