@@ -58,7 +58,6 @@ const FREE_TG = `${ENV}-optinist-tg`
 const PUBLIC_TG = `${ENV}-optinist-public-tg`
 const RDS_INSTANCE = `${ENV}-optinist-cloud-rds`
 const METRIC_NAMESPACE = `OptiNiSt/BackgroundJobs/${ENV}`
-const BUCKET_PREFIX = `${ENV}-optinist-user-`
 
 // Terraform declares these for every environment. Per-user premium target-group
 // alarms are deliberately absent: they come and go with the assignment pool.
@@ -289,6 +288,35 @@ function bucketExists(bucket: string): boolean {
   }
 }
 
+// The per-user bucket prefix is a Terraform variable, and production's has no
+// environment segment, so it is read from the task definitions the backend
+// runs with instead of being built from the environment name. Every tier gets
+// the same variable, so one value across them is part of the contract.
+function userBucketPrefix(): string {
+  const taskDefinitions = awsJson<string[]>(
+    `ecs describe-services --cluster ${CLUSTER} --services ${SERVICES.join(" ")} ` +
+      `--query 'services[].taskDefinition'`,
+  )
+  expect(taskDefinitions, "one task definition per tier").toHaveLength(
+    SERVICES.length,
+  )
+  const prefixes = new Set(
+    taskDefinitions.flatMap((arn) =>
+      awsJson<string[]>(
+        `ecs describe-task-definition --task-definition ${arn} ` +
+          `--query 'taskDefinition.containerDefinitions[].environment[] | ` +
+          `[?name==\`S3_USER_BUCKET_PREFIX\`].value'`,
+      ),
+    ),
+  )
+  expect(
+    [...prefixes],
+    "S3_USER_BUCKET_PREFIX across the tiers' task definitions",
+  ).toHaveLength(1)
+  // The backend joins the prefix and the user's id with a hyphen
+  return `${[...prefixes][0]}-`
+}
+
 test.describe("Compute and routing", () => {
   test("HEALTH-01 - every tier's ECS service is ACTIVE and fully placed", () => {
     skipUnlessDeployed("BT-1102 / 1201")
@@ -350,9 +378,20 @@ test.describe("Compute and routing", () => {
         `--query 'taskArns[]'`,
     )
     if (stopped.length > 0) {
-      const details = awsJson<{ group: string; reason: string }[]>(
+      const details = awsJson<
+        {
+          group: string
+          reason: string | null
+          containers: {
+            name: string
+            exitCode: number | null
+            reason: string | null
+          }[]
+        }[]
+      >(
         `ecs describe-tasks --cluster ${CLUSTER} --tasks ${stopped.join(" ")} ` +
-          `--query 'tasks[].{group:group,reason:stoppedReason}'`,
+          `--query 'tasks[].{group:group,reason:stoppedReason,containers:` +
+          `containers[].{name:name,exitCode:exitCode,reason:reason}}'`,
       )
       // A scale-down or a deployment replaces tasks by design; an OOM kill, a
       // failed container or an essential-container exit does not. A free-tier
@@ -360,12 +399,30 @@ test.describe("Compute and routing", () => {
       // ECS reason for that, "container instance is in DRAINING state", is a
       // routine stop too. A manual drain or an instance refresh produces the
       // same reason, so this cannot tell them apart; the lane only asks
-      // whether the stop was a fault.
+      // whether the stop was a fault. A replaced host (a Terraform apply, the
+      // ASG, an instance refresh) stops its tasks with "Host EC2 (instance
+      // <id>) terminated.", and ECS keeps that record for about an hour.
+      const routine =
+        /scal|deployment|user|service|in DRAINING state|^Host EC2 \(instance [^)]+\) terminated/i
       for (const task of details) {
+        // ECS normally fills stoppedReason. Without one the containers decide:
+        // a stop request ends them with 0, or 143 on SIGTERM; any other exit
+        // is the container failing on its own.
+        const stoppedRoutinely = task.reason
+          ? routine.test(task.reason)
+          : task.containers.every((c) => [0, 143].includes(c.exitCode ?? -1))
+        const exits = task.containers
+          .map(
+            (c) =>
+              `${c.name} exit ${c.exitCode ?? "none"}` +
+              (c.reason ? ` (${c.reason})` : ""),
+          )
+          .join(", ")
         expect(
-          task.reason || "",
-          `${task.group} stopped for a non-routine reason`,
-        ).toMatch(/scal|deployment|Scaling|user|service|in DRAINING state/i)
+          stoppedRoutinely,
+          `${task.group} stopped for a non-routine reason ` +
+            `"${task.reason ?? ""}"; containers: ${exits}`,
+        ).toBe(true)
       }
     }
   })
@@ -691,12 +748,13 @@ test.describe("Storage and database", () => {
     // naming contract only binds the buckets that are per-user. Counting them
     // is also what keeps this test honest: with a wrong prefix every declared
     // name still answers head-bucket and the contract loop iterates nothing.
+    const bucketPrefix = userBucketPrefix()
     const perUserRows = declaredRows.filter(([, name]) =>
-      name.startsWith(BUCKET_PREFIX),
+      name.startsWith(bucketPrefix),
     )
     expect(
       perUserRows.length,
-      `no declared bucket starts with ${BUCKET_PREFIX} - the prefix or the ` +
+      `no declared bucket starts with ${bucketPrefix} - the prefix or the ` +
         `attributes key changed, and the contract below checks nothing`,
     ).toBeGreaterThan(0)
 
@@ -704,7 +762,7 @@ test.describe("Storage and database", () => {
     const live = new Set(
       awsJson<string[]>(
         `s3api list-buckets --query 'Buckets[?starts_with(Name, ` +
-          `\`${BUCKET_PREFIX}\`)].Name'`,
+          `\`${bucketPrefix}\`)].Name'`,
       ),
     )
     const missing = declared.filter(
@@ -717,7 +775,7 @@ test.describe("Storage and database", () => {
     // Each per-user bucket must carry its OWN user's id, or two users share one.
     for (const [id, name] of perUserRows) {
       expect(name, `user ${id}'s bucket naming contract`).toMatch(
-        new RegExp(`^${BUCKET_PREFIX}${id}-[0-9a-f]{10}$`),
+        new RegExp(`^${bucketPrefix}${id}-[0-9a-f]{10}$`),
       )
     }
   })
