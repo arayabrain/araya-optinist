@@ -885,11 +885,7 @@ for (const tier of TIERS) {
       request,
     }) => {
       const rows = "607 / BT-1004 / BT-1009"
-      skipUnlessOptedIn(
-        rows,
-        tier,
-        "publishes a test record on the public page",
-      )
+      skipUnlessOptedIn(rows, tier)
       test.setTimeout(RUN_TEST_TIMEOUT_MS + 20 * 60_000 + tier.setupBudgetMs)
 
       const {
