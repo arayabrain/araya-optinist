@@ -1294,20 +1294,25 @@ export function activeFreeUsers(minutes: number): string[] {
     : []
 }
 
-// The scheduler runs development 23:00 -> 13:00 UTC on weekdays: it starts at
-// cron(0 23 ? * SUN-THU) and stops at cron(0 13 ? * MON-FRI)
+// The scheduler runs development 23:00 -> 13:00 UTC on Mon, Tue and Thu JST:
+// it starts at cron(0 23 ? * SUN,MON,WED) and stops at cron(0 13 ? * MON,TUE,THU)
+const START_DAYS_UTC = [0, 1, 3]
+const STOP_DAYS_UTC = [1, 2, 4]
+
 export function devIsUp(now: Date): boolean {
   const day = now.getUTCDay()
   const hour = now.getUTCHours()
-  return (hour >= 23 && day <= 4) || (hour < 13 && day >= 1 && day <= 5)
+  return (
+    (hour >= 23 && START_DAYS_UTC.includes(day)) ||
+    (hour < 13 && STOP_DAYS_UTC.includes(day))
+  )
 }
 
-// The next scheduled stop after a moment: 13:00 UTC on a weekday. Saturday
-// and Sunday carry none.
+// The next scheduled stop after a moment: 13:00 UTC on a stop day.
 export function nextScheduledStop(now: Date): Date {
   const stop = new Date(now)
   stop.setUTCHours(13, 0, 0, 0)
-  while (stop <= now || stop.getUTCDay() === 0 || stop.getUTCDay() === 6) {
+  while (stop <= now || !STOP_DAYS_UTC.includes(stop.getUTCDay())) {
     stop.setUTCDate(stop.getUTCDate() + 1)
   }
   return stop

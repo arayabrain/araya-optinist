@@ -747,7 +747,7 @@ resource "aws_db_instance" "main" {
   #   skip_final_snapshot    - governs terraform destroy only
   #   DeleteAutomatedBackups - the API parameter defaults to true, so a CLI delete takes
   #                            the point-in-time recovery window with the instance
-  # Production only: the scheduler deletes and restores development every weekday.
+  # Production only: the scheduler deletes and restores development on each running day.
   # Not ForceNew, and it blocks DeleteDBInstance only - modify operations are unaffected,
   # so engine upgrades and parameter group changes still work.
   identifier                      = "${local.env_prefix}-cloud-rds"
