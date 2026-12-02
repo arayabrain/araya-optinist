@@ -959,7 +959,7 @@ test.describe("Public Dataview", () => {
     expect(reads).toBe(2)
   })
 
-  test("DV-22 - Public details: a pending_sync answer shows the auto-retry notice", async ({
+  test("DV-22 - Public details: a pending_sync answer shows the auto-retry notice, then the retry loads the details", async ({
     page,
   }) => {
     await skipWithoutPublicRecord(page)
@@ -987,5 +987,11 @@ test.describe("Public Dataview", () => {
     ).toBeVisible({ timeout: 15_000 })
     await expect(dialog.getByText("Publishing in progress")).toBeVisible()
     await expect(dialog.getByText("This page will auto-retry.")).toBeVisible()
+
+    // No click from here on: the dialog asks again by itself after its 10 s interval
+    await expect(
+      dialog.getByRole("table", { name: "nodes details" }),
+    ).toBeVisible({ timeout: 90_000 })
+    expect(reads).toBeGreaterThanOrEqual(2)
   })
 })

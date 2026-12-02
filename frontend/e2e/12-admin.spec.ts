@@ -604,7 +604,7 @@ test.describe.serial("Admin Account Manager", () => {
     ).toHaveCount(0)
   })
 
-  test("ADMIN-12 - The list's own sort and rows-per-page controls", async ({
+  test("ADMIN-12 - The list's own sort, rows-per-page and next-page controls", async ({
     page,
   }) => {
     // The other tests reach the list through the query string, which exercises
@@ -632,9 +632,23 @@ test.describe.serial("Admin Account Manager", () => {
     )
     await page.locator('select[name="limit"]').selectOption("10")
     expect((await relimited).status()).toBe(200)
-    await expect(page.getByText(/1 - \d+ of \d+/)).toBeVisible({
-      timeout: 15_000,
-    })
+    const range = page.getByText(/1 - \d+ of \d+/)
+    await expect(range).toBeVisible({ timeout: 15_000 })
+
+    // A second page exists only past 10 accounts
+    const total = Number((await range.innerText()).split(" of ")[1])
+    if (total > 10) {
+      const paged = page.waitForResponse(
+        (response) =>
+          /\/admin\/users\?/.test(response.url()) &&
+          /offset=10\b/.test(response.url()),
+      )
+      await page.getByRole("button", { name: "Go to next page" }).click()
+      expect((await paged).status()).toBe(200)
+      await expect(page.getByText(/11 - \d+ of \d+/)).toBeVisible({
+        timeout: 15_000,
+      })
+    }
   })
 
   // The happy paths the Cancel tests above deliberately stop short of. All
