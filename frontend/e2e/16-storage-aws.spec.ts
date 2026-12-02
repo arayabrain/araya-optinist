@@ -16,6 +16,7 @@ import {
 
 import {
   AWS_REGION,
+  BACKGROUND_LOG_GROUP,
   CLOUDWATCH_POLL,
   FREE_USER,
   PREMIUM_LOG_GROUP,
@@ -38,6 +39,7 @@ import {
   login,
   openWorkspace,
   reproduceTutorial,
+  routeGate,
   runShellOverSsm,
   runSql,
   runSqlWriteOnDev,
@@ -47,6 +49,10 @@ import {
   skipWithoutCreds,
   sqlLiteral,
   startRun,
+  TARGET_ENV,
+  expectDevelopmentTarget,
+  isDevelopmentTarget,
+  userBucketPrefix,
   windowStart,
 } from "./helpers"
 
@@ -55,7 +61,7 @@ import {
 // the workspace-delete cleanup both swallow errors to a logged return), so
 // only an S3-side read proves the object really landed or really went away.
 // Opt in explicitly - the lane reads and writes the real per-user buckets on
-// the deployed dev environment:
+// the deployed environment (rows that write AWS or SQL state stay on development):
 //
 //   RUN_SLOW=1 RUN_S3_AWS=1 npx playwright test e2e/16-storage-aws.spec.ts --retries 0
 //
@@ -509,20 +515,22 @@ async function enterAs(
   return { userId: body.id, bucket: bucket!, headers }
 }
 
-function skipUnlessOptedIn(rows: string, tier: Tier = FREE_TIER) {
+// devOnly names the shared or AWS-side write that keeps a row on development
+function skipUnlessOptedIn(
+  rows: string,
+  tier: Tier = FREE_TIER,
+  devOnly?: string,
+) {
   skipWithoutCreds(tier.user, tier.credsName)
   test.skip(!tier.optedIn, `rows ${rows} [${tier.key}]: ${tier.optInHint}`)
   test.skip(
     isLocalBaseUrl(),
     `rows ${rows} [${tier.key}]: needs the deployed dev environment (remote storage is S3 there, the local stack runs none); BASE_URL is local`,
   )
-  // The rows here delete workspaces and their real bucket prefixes, and the
-  // premium variants assign real capacity: never point this lane anywhere but
-  // the development environment.
-  expect(
-    process.env.BASE_URL || "",
-    "this lane only runs against the development environment",
-  ).toContain("development-optinist")
+  test.skip(
+    !!devOnly && !isDevelopmentTarget(),
+    `rows ${rows} [${tier.key}]: development only, the row ${devOnly}`,
+  )
   // A pass on retry hides real-AWS flakiness from the sign-off sheet
   expect(test.info().project.retries, "run this lane with --retries 0").toBe(0)
 }
@@ -594,6 +602,32 @@ function findNode(nodes: TreeNode[], name: string): TreeNode | undefined {
   return undefined
 }
 
+// Adds a fresh input node from the Data tree, then finds the file in its dialog
+async function expectInFileDialog(page: Page, fileType: string, name: string) {
+  const nodeClass = { image: "ImageFileNode", hdf5: "HDF5FileNode" }[fileType]
+  const nodes = page.locator(`.react-flow__node-${nodeClass}`)
+  const before = await nodes.count()
+  await page
+    .locator('[role="treeitem"]')
+    .filter({ has: page.getByText(fileType, { exact: true }) })
+    .last()
+    .locator('button[aria-label="add"]')
+    .click()
+  await expect(nodes).toHaveCount(before + 1)
+  await nodes
+    .last()
+    .locator('button:has([data-testid="ChecklistRtlIcon"])')
+    .click()
+  const dialog = page.locator('[role="dialog"]')
+  await expect(dialog).toBeVisible({ timeout: 15_000 })
+  await dialog.locator('[placeholder="Filter... (* as wildcard)"]').fill(name)
+  await expect(dialog.locator(`text=${name}`).first()).toBeVisible({
+    timeout: 30_000,
+  })
+  await dialog.getByRole("button", { name: "cancel" }).click()
+  await expect(dialog).toBeHidden()
+}
+
 // The bucket, the upload and the sync round-trip are the account's own, so the
 // premium variant needs the premium account but no premium assignment - it
 // goes through the API and never mounts the dashboard, so nothing assigns.
@@ -602,8 +636,11 @@ function findNode(nodes: TreeNode[], name: string): TreeNode | undefined {
 // per-row exception is a worse trade than the row costing one extra flag.
 for (const tier of TIERS) {
   const id = { free: "S3-01", premium: "S3-21" }[tier.key]
-  test(`${id} - The per-user bucket is real and an upload really lands its object @slow`, async () => {
-    const rows = "403 / 528 / BT-1002 / BT-1003 / BT-1111"
+  test(`${id} - The per-user bucket is real and an upload really lands its object @slow`, async ({
+    browser,
+  }) => {
+    const rows =
+      "403 / 528 / BT-1002 / BT-1003 / BT-1005 / BT-1006 / BT-1008 / BT-1111"
     skipUnlessOptedIn(rows, tier)
     test.setTimeout(5 * 60_000)
 
@@ -623,9 +660,9 @@ for (const tier of TIERS) {
         bucket,
         `${tier.user.email} has no remote_bucket_name attribute`,
       ).toBeTruthy()
-      // The sheets' naming contract: {env}-optinist-user-{id}-{unique}
+      // The sheets' naming contract: {prefix}-{id}-{unique}
       expect(bucket).toMatch(
-        new RegExp(`^development-optinist-user-${userId}-[0-9a-f]{10}$`),
+        new RegExp(`^${userBucketPrefix()}${userId}-[0-9a-f]{10}$`),
       )
       expect(
         bucketExists(bucket!),
@@ -705,6 +742,28 @@ for (const tier of TIERS) {
             message: `s3://${bucket}/${h5Key} missing after a 200 upload`,
           })
           .toBe(true)
+
+        // Free only: the premium dashboard would assign an instance
+        if (tier.key === "free") {
+          const context = await browser.newContext({
+            baseURL: test.info().project.use.baseURL,
+            storageState: tier.storageState(),
+          })
+          try {
+            const page = await context.newPage()
+            await page.goto(`/workspaces/${wsId}`)
+            await expect(
+              page.locator('button[role="tab"]:has-text("Workflow")'),
+            ).toBeVisible({ timeout: 30_000 })
+            await page
+              .getByRole("treeitem", { name: "Data", exact: true })
+              .click()
+            await expectInFileDialog(page, "image", uniqueName)
+            await expectInFileDialog(page, "hdf5", h5Name)
+          } finally {
+            await context.close()
+          }
+        }
       } finally {
         const res = await api.delete(`/workspace/${wsId}`, {
           headers,
@@ -726,7 +785,7 @@ for (const tier of TIERS) {
     test(`${id} - Sample import lands input objects; workspace delete empties the prefixes @slow`, async ({
       page,
     }) => {
-      const rows = "406 / BT-1003 / BT-1111"
+      const rows = "406 / BT-1003 / BT-1009 / BT-1111"
       skipUnlessOptedIn(rows, tier)
       test.setTimeout(10 * 60_000 + tier.setupBudgetMs)
 
@@ -825,8 +884,12 @@ for (const tier of TIERS) {
       page,
       request,
     }) => {
-      const rows = "607"
-      skipUnlessOptedIn(rows, tier)
+      const rows = "607 / BT-1004 / BT-1009"
+      skipUnlessOptedIn(
+        rows,
+        tier,
+        "publishes a test record on the public page",
+      )
       test.setTimeout(RUN_TEST_TIMEOUT_MS + 20 * 60_000 + tier.setupBudgetMs)
 
       const {
@@ -1168,7 +1231,11 @@ test.describe("Published sync error and recovery on real S3", () => {
     page,
     browser,
   }) => {
-    skipUnlessOptedIn("717 / 718 / BT-719 / 2031")
+    skipUnlessOptedIn(
+      "717 / 718 / BT-719 / 2031",
+      FREE_TIER,
+      "removes and restores experiment.yaml with aws s3 rm/cp",
+    )
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 20 * 60_000)
 
     await gotoDashboard(page)
@@ -1181,10 +1248,7 @@ test.describe("Published sync error and recovery on real S3", () => {
     let bucket = ""
     let key = ""
     const restoreYaml = () => {
-      execSync(
-        `aws s3 cp ${aside} s3://${bucket}/${key} --region ${AWS_REGION}`,
-        { timeout: 60_000, stdio: ["pipe", "pipe", "pipe"] },
-      )
+      s3Restore(bucket, key, aside)
       yamlMovedAside = false
     }
     try {
@@ -1232,14 +1296,7 @@ test.describe("Published sync error and recovery on real S3", () => {
       expect(published.ok(), await published.text()).toBe(true)
 
       // Take the config away before anything warms the public cache
-      execSync(
-        `aws s3 cp s3://${bucket}/${key} ${aside} --region ${AWS_REGION}`,
-        { timeout: 60_000, stdio: ["pipe", "pipe", "pipe"] },
-      )
-      execSync(`aws s3 rm s3://${bucket}/${key} --region ${AWS_REGION}`, {
-        timeout: 60_000,
-        stdio: ["pipe", "pipe", "pipe"],
-      })
+      s3Aside(bucket, key, aside)
       yamlMovedAside = true
 
       // Really anonymous, like the visitor rows 717/718 describe
@@ -1309,6 +1366,11 @@ test.describe("Published sync error and recovery on real S3", () => {
             },
           )
           .toBe("recovered")
+        // BT-719: the recovered dialog renders the experiment's node details
+        await expect(
+          dialog.getByRole("table", { name: "nodes details" }),
+        ).toBeVisible({ timeout: 60_000 })
+        await expect(dialog.locator("tbody tr").first()).toBeVisible()
       } finally {
         await ctx.close()
       }
@@ -1352,10 +1414,10 @@ test.describe("Published sync error and recovery on real S3", () => {
 // `15-premium-aws`'s machinery rather than this lane's.
 // ---------------------------------------------------------------------------
 
-const FREE_CLUSTER = "development-optinist-cloud-cluster"
-const FREE_SERVICE = "development-optinist-cloud-service"
-const FREE_CONTAINER_FILTER = "ecs-development-optinist-cloud-taskdef"
-const BACKGROUND_LOG = "/ecs/development-background-optinist-cloud-taskdef"
+const FREE_CLUSTER = `${TARGET_ENV}-optinist-cloud-cluster`
+const FREE_SERVICE = `${TARGET_ENV}-optinist-cloud-service`
+const FREE_CONTAINER_FILTER = `ecs-${TARGET_ENV}-optinist-cloud-taskdef`
+const BACKGROUND_LOG = BACKGROUND_LOG_GROUP
 const COPY_TIMEOUT_MS = 300_000
 
 // The EC2 host running the free tier's single task (desired=1 on development,
@@ -1422,7 +1484,11 @@ test.describe("Publish repair and batch sync on the real free tier", () => {
   test("S3-05 - Publish repairs broken local configs from S3, and five rapid publishes drain in one sync run @slow", async ({
     page,
   }) => {
-    skipUnlessOptedIn("723 / 727")
+    skipUnlessOptedIn(
+      "723 / 727",
+      FREE_TIER,
+      "writes files inside the shared free-tier container over SSM",
+    )
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 35 * 60_000)
 
     await gotoDashboard(page)
@@ -1641,7 +1707,7 @@ test.describe("Publish repair and batch sync on the real free tier", () => {
 // watch the same thing twice.
 // ---------------------------------------------------------------------------
 
-const METRIC_NAMESPACE = "OptiNiSt/BackgroundJobs/development"
+const METRIC_NAMESPACE = `OptiNiSt/BackgroundJobs/${TARGET_ENV}`
 // Two ticks plus margin - S3-05's budget, for S3-05's reason: the job has been
 // observed to log "No pending experiments" on the tick a change lands in and
 // only pick the row up on the next one.
@@ -1715,6 +1781,7 @@ const versionOf = (recordId: number) => {
 }
 
 function s3Aside(bucket: string, key: string, local: string) {
+  expectDevelopmentTarget("an S3 object write")
   execSync(`aws s3 cp s3://${bucket}/${key} ${local} --region ${AWS_REGION}`, {
     timeout: 60_000,
     stdio: ["pipe", "pipe", "pipe"],
@@ -1726,6 +1793,7 @@ function s3Aside(bucket: string, key: string, local: string) {
 }
 
 function s3Restore(bucket: string, key: string, local: string) {
+  expectDevelopmentTarget("an S3 object write")
   execSync(`aws s3 cp ${local} s3://${bucket}/${key} --region ${AWS_REGION}`, {
     timeout: 60_000,
     stdio: ["pipe", "pipe", "pipe"],
@@ -1889,7 +1957,7 @@ test.describe("Publish sync status transitions on the real tiers", () => {
   test("S3-06 - A published record stuck at error self-heals to synced on the first public read @slow", async ({
     page,
   }) => {
-    skipUnlessOptedIn("726")
+    skipUnlessOptedIn("726", FREE_TIER, "writes the sync status with SQL")
     // The public read's own poll, plus the tick alignment before the injection.
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 28 * 60_000)
 
@@ -2004,7 +2072,11 @@ test.describe("Publish sync status transitions on the real tiers", () => {
   test("S3-07 - The sync job carries a publish to synced, fails it to error when S3 loses the config, and retries it back into a public 200 @slow", async ({
     page,
   }) => {
-    skipUnlessOptedIn("720 / 721 / 722 / 2032")
+    skipUnlessOptedIn(
+      "720 / 721 / 722 / 2032",
+      FREE_TIER,
+      "moves S3 objects aside and writes the sync status with SQL",
+    )
     // Three settle windows, their CloudWatch polls, and the public read the
     // last act now waits out.
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 62 * 60_000)
@@ -2175,7 +2247,11 @@ test.describe("Publish sync status transitions on the real tiers", () => {
     page,
     browser,
   }) => {
-    skipUnlessOptedIn("725")
+    skipUnlessOptedIn(
+      "725",
+      FREE_TIER,
+      "moves experiment.yaml aside with aws s3 rm/cp",
+    )
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 30 * 60_000)
 
     const wsName = "e2e-s3pending"
@@ -2250,8 +2326,23 @@ test.describe("Publish sync status transitions on the real tiers", () => {
           reproduceCalls += 1
         }
       })
+      // BT-718: hold the reproduce read so the loading paint is asserted, not raced
+      const reproduceGate = routeGate()
+      await viewer.route(
+        `**/workflow/reproduce/${wsId}/${uid}`,
+        async (route) => {
+          await reproduceGate.held
+          await route.continue()
+        },
+      )
       try {
         const dialog = await openPublicDetails(viewer, wsName, uid)
+        const loader = dialog.locator(
+          ".MuiDialogContent-root > .MuiBox-root > .MuiBox-root > span",
+        )
+        await expect(loader).toBeVisible()
+        reproduceGate.release()
+        await expect(loader).toBeHidden({ timeout: 60_000 })
         // Reported alongside the icons: opening the UI costs enough that the
         // 5-minute tick can demote the row to `error` first, and a dialog
         // describing an errored record says nothing about the pending state.

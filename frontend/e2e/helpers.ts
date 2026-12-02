@@ -92,10 +92,19 @@ export function runShellOverSsm(
 
   const deadline = Date.now() + SSM_POLL_TIMEOUT_MS
   for (;;) {
-    const raw = aws(
-      `ssm get-command-invocation --region ap-northeast-1 --command-id ${commandId} ` +
-        `--instance-id ${instanceId} --output json`,
-    )
+    let raw: string
+    try {
+      raw = aws(
+        `ssm get-command-invocation --region ap-northeast-1 --command-id ${commandId} ` +
+          `--instance-id ${instanceId} --output json`,
+      )
+    } catch (err) {
+      // SSM can take a moment to list an invocation it has just accepted.
+      if (!String(err).includes("InvocationDoesNotExist")) throw err
+      if (Date.now() > deadline) throw new Error(`${label} timed out`)
+      execSync("sleep 2")
+      continue
+    }
     const inv = JSON.parse(raw)
     if (inv.Status === "Success")
       return (inv.StandardOutputContent || "").trim()
@@ -110,6 +119,19 @@ export function runShellOverSsm(
 }
 
 function runSqlOverSsm(sql: string): string {
+  // The RDS selectors default to development, which a live target must not
+  // read as its own data
+  if (isLiveTarget()) {
+    for (const name of [
+      "RDS_PROXY_HOST",
+      "RDS_SSM_INSTANCE_NAME",
+      "RDS_SECRET_ID",
+    ]) {
+      if (!process.env[name]) {
+        throw new Error(`${name} is required off development`)
+      }
+    }
+  }
   const py =
     "python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])'"
   const script = [
@@ -200,6 +222,32 @@ export const AWS_REGION = "ap-northeast-1"
 // time out on a line that had landed correctly somewhere else. Exported so the
 // spec reads the same four names rather than deriving identical ones twice.
 export const TARGET_ENV = process.env.HEALTH_ENV || "development"
+// Both must agree: HEALTH_ENV names the AWS resources, BASE_URL names the app
+export function isDevelopmentTarget(): boolean {
+  return (
+    TARGET_ENV === "development" &&
+    (process.env.BASE_URL || "").includes("development-optinist")
+  )
+}
+
+export function expectDevelopmentTarget(what: string) {
+  expect(
+    isDevelopmentTarget(),
+    `${what} writes to AWS and only runs against the development environment`,
+  ).toBe(true)
+}
+
+export function isLiveTarget(): boolean {
+  return !isLocalBaseUrl() && !isDevelopmentTarget()
+}
+
+export function skipOnLiveTarget(what: string) {
+  test.skip(
+    isLiveTarget(),
+    `${what} registers an account and only runs against a disposable environment`,
+  )
+}
+
 export const FREE_LOG_GROUP = `/ecs/${TARGET_ENV}-optinist-cloud-taskdef`
 export const PREMIUM_LOG_GROUP = `/ecs/${TARGET_ENV}-premium-optinist-cloud-taskdef`
 export const PUBLIC_LOG_GROUP = `/ecs/${TARGET_ENV}-public-optinist-cloud-taskdef`
@@ -238,13 +286,14 @@ export function cloudwatchHas(
   const out = execSync(
     `aws logs filter-log-events --log-group-name ${logGroup} ` +
       `--start-time ${sinceMs} --filter-pattern '"${pattern}"' ` +
-      `--max-items 1 --query 'events[0].message' --output text ` +
+      `--max-items 1 --query 'events[0].message' --output json ` +
       `--region ${AWS_REGION}`,
     { timeout: 30_000 },
   )
     .toString()
     .trim()
-  return out !== "" && out !== "None"
+  // json, not text: text prints one result per page of a paginated search
+  return out !== "" && out !== "null"
 }
 
 // The awslogs driver stamps every background-tier event with the task's start
@@ -311,6 +360,9 @@ export function progressLog(
 
 // One read-only AWS CLI call, parsed. Callers pass their own --query.
 export function awsJson<T>(args: string): T {
+  if (!/^\S+ (describe|list|get|filter)-/.test(args.trim())) {
+    expectDevelopmentTarget(`aws ${args.trim().split(/\s+/, 2).join(" ")}`)
+  }
   return JSON.parse(
     execSync(`aws ${args} --output json --region ${AWS_REGION}`, {
       timeout: 60_000,
@@ -581,6 +633,7 @@ export async function ensureRegisteredUser(
   name: string,
   roleId = 20,
 ): Promise<void> {
+  skipOnLiveTarget("ensureRegisteredUser")
   const api = await request.newContext({ baseURL: apiUrl() })
   const register = () =>
     api.post("/api/register", {
@@ -909,15 +962,15 @@ export function expectPremiumTargetGroupGone(userId: number, stage: string) {
 // disruptive lane's premium rows (OUT-04/05).
 // ---------------------------------------------------------------------------
 
-const PREMIUM_CLUSTER = "development-optinist-cloud-cluster"
-const PREMIUM_ECS_SERVICE = "development-premium-optinist-cloud-service"
+const PREMIUM_CLUSTER = `${TARGET_ENV}-optinist-cloud-cluster`
+const PREMIUM_ECS_SERVICE = `${TARGET_ENV}-premium-optinist-cloud-service`
 
 // Every premium instance the pool currently holds, in any live state. The
 // migration rows need one the user is NOT on, whatever state it is parked in.
 export function premiumInstances(): { id: string; state: string }[] {
   return awsJson<{ id: string; state: string }[]>(
     `ec2 describe-instances ` +
-      `--filters Name=tag:Name,Values=development-premium-* ` +
+      `--filters Name=tag:Name,Values=${TARGET_ENV}-premium-* ` +
       `Name=instance-state-name,Values=running,stopped,pending,stopping ` +
       `--query 'Reservations[].Instances[].{id:InstanceId,state:State.Name}'`,
   )
@@ -945,7 +998,7 @@ export function instanceState(instanceId: string): string {
 export function runningPremiumInstanceIds(): string[] {
   const out = execSync(
     `aws ec2 describe-instances --region ${AWS_REGION} ` +
-      `--filters "Name=tag:Name,Values=development-premium-*" ` +
+      `--filters "Name=tag:Name,Values=${TARGET_ENV}-premium-*" ` +
       `"Name=instance-state-name,Values=running" ` +
       `--query 'Reservations[].Instances[].InstanceId' --output text`,
     { timeout: 30_000 },
@@ -1020,8 +1073,9 @@ export function premiumTaskStatusOn(instanceId: string): string {
 // The idle scale-down lives in the monitoring Lambda's scheduled action, so
 // tests fire the same event cron does instead of waiting on the cron.
 export function invokeMonitoringSweep(): string {
+  expectDevelopmentTarget("the monitoring sweep")
   const out = execSync(
-    `aws lambda invoke --function-name development-premium-manager ` +
+    `aws lambda invoke --function-name ${TARGET_ENV}-premium-manager ` +
       `--payload '{"source":"aws.events","detail-type":"Scheduled Event"}' ` +
       `--cli-binary-format raw-in-base64-out --log-type Tail ` +
       `--query LogResult --output text --region ${AWS_REGION} /dev/null`,
@@ -1087,7 +1141,7 @@ export async function stageSecondRunningInstance(
          AND user_id IS NULL`,
     )
     awsJson(
-      `lambda invoke --function-name development-premium-manager ` +
+      `lambda invoke --function-name ${TARGET_ENV}-premium-manager ` +
         `--cli-binary-format raw-in-base64-out ` +
         `--payload '{"action":"create_standby"}' /dev/null`,
     )
@@ -2097,4 +2151,40 @@ export async function createWorkspace(page: Page, name: string) {
   await expect(page.locator(`text=${name}`).first()).toBeVisible({
     timeout: 30_000,
   })
+}
+
+// The per-user bucket prefix is a Terraform variable, and production's has no
+// environment segment, so it is read from the task definitions the backend
+// runs with instead of being built from the environment name. Every tier must
+// carry it, with one value across them: a tier without it names buckets by the
+// backend's default prefix instead.
+export function userBucketPrefix(): string {
+  const cluster = `${TARGET_ENV}-optinist-cloud-cluster`
+  const services = ["", "premium-", "public-", "background-"].map(
+    (tier) => `${TARGET_ENV}-${tier}optinist-cloud-service`,
+  )
+  const taskDefinitions = awsJson<string[]>(
+    `ecs describe-services --cluster ${cluster} --services ${services.join(" ")} ` +
+      `--query 'services[].taskDefinition'`,
+  )
+  expect(taskDefinitions, "one task definition per tier").toHaveLength(
+    services.length,
+  )
+  const prefixes = new Set(
+    taskDefinitions.flatMap((arn) => {
+      const values = awsJson<string[]>(
+        `ecs describe-task-definition --task-definition ${arn} ` +
+          `--query 'taskDefinition.containerDefinitions[].environment[] | ` +
+          `[?name==\`S3_USER_BUCKET_PREFIX\`].value'`,
+      )
+      expect(values, `S3_USER_BUCKET_PREFIX in ${arn}`).not.toHaveLength(0)
+      return values
+    }),
+  )
+  expect(
+    [...prefixes],
+    "S3_USER_BUCKET_PREFIX across the tiers' task definitions",
+  ).toHaveLength(1)
+  // The backend joins the prefix and the user's id with a hyphen
+  return `${[...prefixes][0]}-`
 }

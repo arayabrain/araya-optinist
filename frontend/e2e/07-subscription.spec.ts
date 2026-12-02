@@ -6,7 +6,9 @@ import {
   FREE_USER,
   freeStorageState,
   gotoDashboard,
+  isLiveTarget,
   login,
+  mockPremiumAssignment,
   PREMIUM_USER,
   routeGate,
   skipWithoutCreds,
@@ -257,6 +259,76 @@ test.describe("Free plan state", () => {
     await expect(page).toHaveURL(/\/subscription$/, { timeout: 15_000 })
     await expect(page).not.toHaveURL(/thanks/)
   })
+
+  // Each row below skips on an account without the history it reads
+  test("SUB-25 - A lapsed subscriber sees Upgrade and Manage", async ({
+    page,
+  }) => {
+    const mgmts = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/subsc/mgmts") && r.request().method() === "GET",
+      { timeout: 30_000 },
+    )
+    await page.goto("/account")
+    const subscription = await (await mgmts).json()
+    test.skip(
+      !subscription?.is_expired,
+      "the account has no expired subscription",
+    )
+
+    await expect(page.getByTestId("account-plan-name")).toHaveText("Free")
+    await expect(
+      page.getByText(
+        `(Expired on ${await localDate(page, subscription.expiration)})`,
+        { exact: true },
+      ),
+    ).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('button:has-text("Upgrade")')).toBeVisible()
+    await expect(page.locator('button:has-text("Manage")')).toBeVisible()
+  })
+
+  test("SUB-26 - The invoice page lists the account's real invoices", async ({
+    page,
+  }) => {
+    const invoicesSeen = page.waitForResponse(
+      (r) => r.url().includes("/api/subsc/invoices/"),
+      { timeout: 30_000 },
+    )
+    await page.goto("/subscription/manage")
+    const invoices: { date: string; total: string; status: string }[] = await (
+      await invoicesSeen
+    ).json()
+    test.skip(!invoices?.length, "the account has no invoices")
+
+    for (const section of ["Payment Method", "Invoices"]) {
+      await expect(
+        page.getByText(section, { exact: true }).first(),
+      ).toBeVisible()
+    }
+    await expect(
+      page.locator('button:has-text("Manage Billing")'),
+    ).toBeVisible()
+    const rows = page.locator("tbody tr")
+    await expect(rows).toHaveCount(invoices.length, { timeout: 30_000 })
+    for (const [i, invoice] of invoices.entries()) {
+      const date = await page.evaluate(
+        (d) =>
+          new Date(d).toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          }),
+        invoice.date,
+      )
+      await expect(rows.nth(i)).toContainText(date)
+      await expect(rows.nth(i)).toContainText(invoice.total)
+      await expect(rows.nth(i)).toContainText(invoice.status)
+    }
+    expect(invoices.some((invoice) => invoice.status === "Paid")).toBe(true)
+    expect(
+      invoices.every((invoice) => /^\$\d+\.\d{2}$/.test(invoice.total)),
+    ).toBe(true)
+  })
 })
 
 // There is no Stripe locally, so our own /api/subsc/* responses are mocked and
@@ -272,6 +344,8 @@ const PREMIUM_SUBSCRIPTION = {
   status: 2,
   plan_name: "Premium",
   plan_price: 20,
+  is_trial: false,
+  trial_end: null as string | null,
 }
 
 const PAID_INVOICE = {
@@ -291,6 +365,9 @@ const OPEN_INVOICE = {
   status: "Open",
   invoice_url: "https://invoice.stripe.com/i/e2e-hosted-invoice-2",
 }
+
+const localDate = (page: Page, iso: string) =>
+  page.evaluate((d) => new Date(d).toLocaleDateString(), iso)
 
 async function mockPremiumBilling(
   page: Page,
@@ -452,6 +529,9 @@ test.describe("Invoice page and subscription transitions (mocked billing)", () =
     await expect(banner).toBeVisible({ timeout: 15_000 })
     // The banner has to name the date access actually ends
     await expect(page.locator("text=/will remain active until/")).toBeVisible()
+    await expect(banner.locator("..")).toContainText(
+      `will remain active until ${await localDate(page, PREMIUM_SUBSCRIPTION.expiration)}.`,
+    )
     await expect(
       page.locator('button:has-text("Continue Plan")').first(),
     ).toBeVisible()
@@ -485,6 +565,119 @@ test.describe("Invoice page and subscription transitions (mocked billing)", () =
       page.locator('button:has-text("Current Plan")').first(),
     ).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('button:has-text("Continue Plan")')).toBeHidden()
+  })
+
+  test("SUB-21 - No on the cancel dialog keeps the plan and sends nothing", async ({
+    page,
+  }) => {
+    await mockPremiumBilling(page)
+    const cancels: string[] = []
+    page.on("request", (r) => {
+      if (r.url().includes("/api/subsc/mgmts/cancel")) cancels.push(r.method())
+    })
+    await page.goto("/subscription")
+    await page.locator('button:has-text("Downgrade")').first().click()
+    const confirm = page.locator(
+      '[role="dialog"]:has-text("Cancel Subscription")',
+    )
+    await expect(confirm).toBeVisible({ timeout: 30_000 })
+    const endsOn = await localDate(page, PREMIUM_SUBSCRIPTION.expiration)
+    await expect(confirm).toContainText(
+      `Are you sure you want to cancel your subscription? Your subscription will be canceled at ${endsOn}.`,
+    )
+    await expect(confirm).toContainText("Data Storage Notice:")
+    await expect(confirm).toContainText(
+      "Your premium data will be stored for 30 days after cancellation.",
+    )
+
+    await confirm.getByRole("button", { name: "No" }).click()
+    await expect(confirm).toBeHidden({ timeout: 15_000 })
+    await expect(page.locator("text=Subscription Canceled:")).toHaveCount(0)
+    await expect(page.getByText(/^Current Plan:/).first()).toContainText(
+      "Premium",
+    )
+    expect(cancels).toEqual([])
+  })
+
+  test("SUB-22 - The account caption follows the subscription state", async ({
+    page,
+  }) => {
+    const trialEnd = "2026-12-31T00:00:00"
+    const cases: [Partial<typeof PREMIUM_SUBSCRIPTION>, string, string][] = [
+      [{}, "Renew on", PREMIUM_SUBSCRIPTION.expiration],
+      [
+        { scheduled_downgrade: true },
+        "Expires on",
+        PREMIUM_SUBSCRIPTION.expiration,
+      ],
+      [
+        { is_expired: true, status: 3 },
+        "Expired on",
+        PREMIUM_SUBSCRIPTION.expiration,
+      ],
+      [{ is_trial: true, trial_end: trialEnd }, "Free trial ends on", trialEnd],
+    ]
+    for (const [overrides, label, iso] of cases) {
+      await mockPremiumBilling(page, overrides)
+      await page.goto("/account")
+      await expect(
+        page.getByText(`(${label} ${await localDate(page, iso)})`, {
+          exact: true,
+        }),
+      ).toBeVisible({ timeout: 30_000 })
+      await expect(
+        page.getByText(/^\((Renew|Expires|Expired|Free trial ends) on /),
+      ).toHaveCount(1)
+    }
+  })
+
+  test("SUB-23 - Invoice page without a card says so", async ({ page }) => {
+    await page.route("**/api/subsc/mgmts", (route) =>
+      route.fulfill({ json: null }),
+    )
+    await page.route("**/api/subsc/payment-methods/default", (route) =>
+      route.fulfill({ json: null }),
+    )
+    await page.route("**/api/subsc/invoices/**", (route) =>
+      route.fulfill({ json: [] }),
+    )
+    await page.goto("/subscription/manage")
+    await expect(
+      page.locator('button:has-text("Subscribe Now"):not([disabled])'),
+    ).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText("No payment method on file")).toBeVisible()
+    await expect(page.getByText("Free Plan").first()).toBeVisible()
+  })
+
+  test("SUB-24 - The success page names the trial end and links home", async ({
+    page,
+  }) => {
+    const trialEnd = "2026-12-31T00:00:00"
+    await mockPremiumBilling(page, { is_trial: true, trial_end: trialEnd })
+    await page.route(
+      "**/api/subsc/checkout/validate-checkout-session",
+      (route) => route.fulfill({ json: { status: "success" } }),
+    )
+    const validated = page.waitForRequest((r) =>
+      r.url().includes("/api/subsc/checkout/validate-checkout-session"),
+    )
+    await page.goto("/subscription/thanks?session_id=cs_test_e2e")
+    expect((await validated).postDataJSON()).toEqual({
+      session_id: "cs_test_e2e",
+    })
+
+    await expect(page.getByText("Thank you!")).toBeVisible({ timeout: 30_000 })
+    await expect(
+      page.getByText("You are now eligible to use premium services"),
+    ).toBeVisible()
+    await expect(
+      page.getByText(
+        "Your 30-day free trial has started. Your first payment will be taken on December 31, 2026.",
+      ),
+    ).toBeVisible()
+
+    await page.getByRole("button", { name: "Dashboard" }).click()
+    await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 })
   })
 
   test("SUB-13 - Upgrade creates a checkout session and leaves for Stripe", async ({
@@ -680,6 +873,8 @@ test.describe("Invoice page and subscription transitions (mocked billing)", () =
 test.describe("Premium plan state", () => {
   test.beforeEach(async ({ page }) => {
     skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
+    // On a live target the sign-in must not start a dedicated instance
+    if (isLiveTarget()) await mockPremiumAssignment(page)
     await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
   })
 

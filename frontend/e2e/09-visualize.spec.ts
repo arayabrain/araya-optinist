@@ -424,7 +424,8 @@ test.describe("Visualize", () => {
   // Row BT-407's commit half plus issue 538: Add ROI, OK, then Commit Edit
   // really re-runs the ROI processing server-side, flags every node downstream
   // of the ROI node for re-run, and a by-uid RUN recomputes those nodes against
-  // the edited ROI set while keeping the edit. Mints its own run: the commit
+  // the edited ROI set while keeping the edit. Delete ROI and Merge ROI then
+  // commit on the same run. Mints its own run: the commit
   // recomputes off a real suite2p output, and the workspace is wiped at every
   // suite start.
   test("VIS-06 - Edit ROI commit flags downstream nodes and RUN recomputes them @slow", async ({
@@ -482,6 +483,24 @@ test.describe("Visualize", () => {
       cellCount(after, etaNodeId, "mean"),
       "eta was recomputed with the added ROI",
     ).toBe(etaCellsBefore + 1)
+
+    // The RUN empties the plot box, so it is filled again before Delete and Merge
+    await addImagePlot(page)
+    await selectRoiProjection(page, "cell_roi")
+    const cells = await roiIds(page)
+    expect(cells.length, "need three cell ROIs").toBeGreaterThan(2)
+    const [deleted, first, second] = cells
+    await runRoiAction(page, "Delete ROI", /delete_roi/, [deleted])
+    await runRoiAction(page, "Merge ROI", /merge_roi/, [first, second])
+    await commitRoiEdit(page)
+    const edited = await roiIds(page)
+    expect(edited, "the deleted ROI left cell_roi").not.toContain(deleted)
+    expect(edited, "the merge sources left cell_roi").not.toContain(first)
+    expect(edited).not.toContain(second)
+    expect(
+      edited.filter((id) => !cells.includes(id)),
+      "the merge produced one new ROI",
+    ).toHaveLength(1)
   })
   // Issues #472 / #486: a cell ROI demoted by Delete has to be reachable and
   // promotable again. Round trip: add a cell ROI, delete it (which is a demote —

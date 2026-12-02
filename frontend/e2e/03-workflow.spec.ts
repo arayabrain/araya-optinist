@@ -1,6 +1,6 @@
 import * as path from "path"
 
-import { test, expect, Page } from "@playwright/test"
+import { test, expect, Page, Route } from "@playwright/test"
 
 import {
   skipWithoutCreds,
@@ -160,6 +160,49 @@ test.describe("Workflow Execution", () => {
       timeout: 15_000,
     })
     await expect(snackbar(page, NO_ALGORITHM_NODES)).toHaveCount(0)
+  })
+
+  test("WF-10 - Rapid RUN clicks send one run request until the 3 s cooldown ends", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000)
+    await openWorkspace(page, DATA_WS)
+    await ensureTutorialRecords(page, DATA_WS)
+    await reproduceTutorial(page, "Tutorial1")
+
+    // Held, never forwarded: no workflow starts, and only the cooldown can drop the extra clicks
+    const held: Route[] = []
+    const sentAt: number[] = []
+    await page.route(/\/run\/\d+\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback()
+        return
+      }
+      sentAt.push(Date.now())
+      held.push(route)
+    })
+    await page.locator('button:has([data-testid="ArrowDropDownIcon"])').click()
+    await page.locator('li:text-is("RUN")').click()
+    const runButton = page.locator('button:text-is("RUN")')
+
+    try {
+      for (let i = 0; i < 4; i++) await runButton.click()
+      await expect.poll(() => sentAt.length).toBe(1)
+      const clicksTook = Date.now() - sentAt[0]
+      expect(clicksTook, "the clicks landed inside the cooldown").toBeLessThan(
+        2_500,
+      )
+      await page.waitForTimeout(2_500 - clicksTook)
+      expect(sentAt, "one run request for the burst of clicks").toHaveLength(1)
+
+      // The cooldown is 3 s, not a permanent block
+      await page.waitForTimeout(1_000)
+      await runButton.click()
+      await expect.poll(() => sentAt.length).toBe(2)
+      expect(sentAt[1] - sentAt[0]).toBeGreaterThanOrEqual(3_000)
+    } finally {
+      for (const route of held) await route.abort()
+    }
   })
 
   test("WF-09 - Tab navigation between Workflow/Visualize/Record", async ({
