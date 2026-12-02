@@ -172,34 +172,47 @@ test.describe("Workflow Execution", () => {
 
     // Held, never forwarded: no workflow starts, and only the cooldown can drop the extra clicks
     const held: Route[] = []
-    const sentAt: number[] = []
+    let sent = 0
     await page.route(/\/run\/\d+\/[^/?]+$/, async (route) => {
       if (route.request().method() !== "POST") {
         await route.fallback()
         return
       }
-      sentAt.push(Date.now())
+      sent++
       held.push(route)
     })
     await page.locator('button:has([data-testid="ArrowDropDownIcon"])').click()
     await page.locator('li:text-is("RUN")').click()
     const runButton = page.locator('button:text-is("RUN")')
 
+    // Each click runs the real storage check first, so a click is settled
+    // only after its check answered
+    let checks = 0
+    page.on("response", (r) => {
+      if (r.url().endsWith("/storage-limit-alerts/me")) checks++
+    })
+    const clickAndSettle = async (clicks: number) => {
+      const done = checks + clicks
+      for (let i = 0; i < clicks; i++) await runButton.click()
+      await expect.poll(() => checks, { timeout: 30_000 }).toBe(done)
+      await page.waitForTimeout(300)
+    }
+    // A paused clock: only fastForward can end the cooldown, not a slow check
+    await page.clock.install()
+    await page.clock.pauseAt(Date.now() + 1_000)
+
     try {
-      for (let i = 0; i < 4; i++) await runButton.click()
-      await expect.poll(() => sentAt.length).toBe(1)
-      const clicksTook = Date.now() - sentAt[0]
-      expect(clicksTook, "the clicks landed inside the cooldown").toBeLessThan(
-        2_500,
-      )
-      await page.waitForTimeout(2_500 - clicksTook)
-      expect(sentAt, "one run request for the burst of clicks").toHaveLength(1)
+      await clickAndSettle(4)
+      expect(sent, "one run request for the burst of clicks").toBe(1)
+
+      await page.clock.fastForward(2_900)
+      await clickAndSettle(1)
+      expect(sent, "a click at 2.9 s is still dropped").toBe(1)
 
       // The cooldown is 3 s, not a permanent block
-      await page.waitForTimeout(1_000)
+      await page.clock.fastForward(100)
       await runButton.click()
-      await expect.poll(() => sentAt.length).toBe(2)
-      expect(sentAt[1] - sentAt[0]).toBeGreaterThanOrEqual(3_000)
+      await expect.poll(() => sent).toBe(2)
     } finally {
       for (const route of held) await route.abort()
     }

@@ -194,18 +194,24 @@ test("STO-10 - A failed assignment announces the shared fallback", async ({
   await expect(page.locator(`text=${DEDICATED_SNACKBAR}`)).toHaveCount(0)
 })
 
+// The provider persists this flag after it stores the beacon token
+async function premiumSessionReady(page: Page) {
+  await expect
+    .poll(
+      () => page.evaluate(() => sessionStorage.getItem("premium_hasAttempted")),
+      { timeout: 30_000 },
+    )
+    .toBe("true")
+}
+
 test("STO-11 - Inactivity warning: Stay Active heartbeats, a 401 logs out", async ({
   page,
 }) => {
   skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
   await mockPremiumSession(page)
   await page.clock.install()
-  const statusSeen = page.waitForResponse((r) =>
-    r.url().includes("/users/me/premium/status"),
-  )
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
-  await statusSeen
-  await page.waitForTimeout(1_000)
+  await premiumSessionReady(page)
 
   const warning = page.locator("text=Premium Instance Inactivity Warning")
   const stayActive = page.getByRole("button", { name: "Stay Active" })
@@ -248,13 +254,9 @@ test("STO-12 - Premium logout sends one release beacon", async ({ page }) => {
     }
     if (r.url().includes("/users/me/free/logout")) freeLogouts.push(r.url())
   })
-  const statusSeen = page.waitForResponse((r) =>
-    r.url().includes("/users/me/premium/status"),
-  )
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
-  await statusSeen
   // A logout before the beacon token lands sends no beacon
-  await page.waitForTimeout(2_000)
+  await premiumSessionReady(page)
 
   await logout(page)
   await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })

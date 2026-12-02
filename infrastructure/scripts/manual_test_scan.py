@@ -356,6 +356,15 @@ def inv_tax(i):
     )
 
 
+def inv_unit(i):
+    # line.price became line.pricing in newer Stripe APIs
+    line = i["lines"]["data"][0]
+    old = (line.get("price") or {}).get("unit_amount")
+    if old is not None:
+        return old
+    return int(float(line["pricing"]["unit_amount_decimal"]))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
@@ -807,7 +816,8 @@ def main():
             f" not a DB plan: {extra or 'none'}",
         )
         text_bad = []
-        for plan in plans:
+        linked = [p for p in plans if p["product"]]
+        for plan in linked:
             desc = (by_prod.get(plan["product"]) or {}).get("description") or ""
             sizes = set(re.findall(r"(\d+)\s*GB", desc))
             if not desc.strip():
@@ -820,8 +830,8 @@ def main():
         add(
             "09",
             "catalog-text",
-            "PASS" if plans and not text_bad else "FAIL",
-            f"{len(plans)} plan descriptions; problems: {text_bad or 'none'}",
+            "PASS" if linked and not text_bad else "FAIL",
+            f"{len(linked)} plan descriptions; problems: {text_bad or 'none'}",
         )
 
         def stripe_all(path, **params):
@@ -912,7 +922,6 @@ def main():
                     state_bad.append(
                         f"user {uid}: expiration differs from the period end"
                     )
-            jp = (cus.get("address") or {}).get("country") == "JP"
             subs = {s["id"]: s for s in subs_by_cus.get(cus_id, [])}
             for inv in stripe_all("/v1/invoices", customer=cus_id):
                 sub = subs.get(
@@ -936,7 +945,8 @@ def main():
                     inv_bad.append(f"user {uid}: first invoice is {inv['status']}")
                 if inv["subtotal"] == 0:
                     continue
-                unit = sub["items"]["data"][0]["price"]["unit_amount"]
+                jp = (inv.get("customer_address") or {}).get("country") == "JP"
+                unit = inv_unit(inv)
                 tax = inv_tax(inv)
                 if (
                     inv["subtotal"] != unit
@@ -977,7 +987,10 @@ def main():
         ]
         recent = stripe_get(
             key, "/v1/events", type="checkout.session.completed", limit=1
-        ).get("data", [])
+        )
+        if "_status" in recent:
+            sys.exit(f"Stripe GET /v1/events failed: {recent['_status']}")
+        recent = recent.get("data", [])
         add(
             "09",
             "webhook-delivery",

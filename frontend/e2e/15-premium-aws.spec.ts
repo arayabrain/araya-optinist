@@ -1050,9 +1050,12 @@ test("PREM-07 - Premium workflow runs end-to-end on the real dedicated instance 
     await importSampleData(page, "e2e-prem")
     // BT-608: the import lands every tutorial record, not only Tutorial1
     for (const name of ["Tutorial1", "Tutorial2", "Tutorial3", "Tutorial4"]) {
-      await expect(page.locator(`tr:has-text("${name}")`).first()).toBeVisible({
-        timeout: 30_000,
-      })
+      await expect(
+        page
+          .locator("tr")
+          .filter({ has: page.getByText(name, { exact: true }) })
+          .first(),
+      ).toBeVisible({ timeout: 30_000 })
     }
 
     // RUN ALL, not RUN: a by-uid rerun of imported tutorials is a snakemake
