@@ -1677,11 +1677,11 @@ def main():
         ),
         (
             "09",
-            "909-916",
+            "909-913/915/916",
             "browser behaviour on the Stripe-hosted checkout form; 909/910"
             " are pinned by test_checkout_session_tax_config.py",
         ),
-        ("09", "918/919/922", "fresh-checkout log and dashboard observations"),
+        ("09", "918/922", "fresh-checkout log and dashboard observations"),
         (
             "20",
             "2000-2007",
