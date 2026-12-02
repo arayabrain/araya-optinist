@@ -14,7 +14,7 @@ import logging
 import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import boto3
 import pymysql
@@ -193,8 +193,8 @@ def query_user_counts() -> Dict[str, int]:
         return {"free": 0, "premium": 0}
 
 
-def query_actual_spend(ce_client) -> float:
-    """Query Cost Explorer for month-to-date actual spend."""
+def query_actual_spend(ce_client) -> Optional[float]:
+    """Query Cost Explorer for month-to-date spend, or None when unknown."""
     try:
         now = datetime.now(timezone.utc)
         first_of_month = now.strftime("%Y-%m-01")
@@ -202,8 +202,8 @@ def query_actual_spend(ce_client) -> float:
 
         # CE end date is exclusive; if today is the 1st, no data yet
         if first_of_month == today:
-            logger.info("First day of month — no Cost Explorer data yet")
-            return 0.0
+            logger.info("First day of month: no Cost Explorer data yet")
+            return None
 
         response = ce_client.get_cost_and_usage(
             TimePeriod={"Start": first_of_month, "End": today},
@@ -219,11 +219,11 @@ def query_actual_spend(ce_client) -> float:
             logger.info(f"Month-to-date spend: ${amount:.2f}")
             return amount
 
-        return 0.0
+        return None
 
     except Exception as e:
         logger.warning(f"Error querying Cost Explorer: {e}")
-        return 0.0
+        return None
 
 
 def query_usage_hours() -> Dict[str, Any]:
@@ -382,7 +382,7 @@ def calculate_metrics(
     premium_instances: Dict[str, Any],
     free_instances: Dict[str, Any],
     user_counts: Dict[str, int],
-    actual_spend: float,
+    actual_spend: Optional[float],
     usage_hours: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Derive per-user costs, utilization, and budget thresholds."""
@@ -396,8 +396,11 @@ def calculate_metrics(
     days_elapsed = max(now.day - 1 + now.hour / 24.0, 1)
 
     # Projected budget from actual spend trend
-    daily_rate = actual_spend / days_elapsed
-    projected_monthly = daily_rate * days_in_month
+    projected_monthly = (
+        None
+        if actual_spend is None
+        else actual_spend / days_elapsed * days_in_month
+    )
 
     # Usage-based per-user costs
     # Premium: actual session hours * hourly rate / active users
@@ -439,7 +442,7 @@ def publish_metrics(
     premium_instances: Dict[str, Any],
     free_instances: Dict[str, Any],
     user_counts: Dict[str, int],
-    actual_spend: float,
+    actual_spend: Optional[float],
     calculated: Dict[str, Any],
 ) -> None:
     """Publish all metrics to CloudWatch."""
@@ -514,6 +517,8 @@ def publish_metrics(
                 "Timestamp": now,
             },
         ]
+        # A fake 0 would flip the budget alarm to OK, so publish nothing
+        metric_data = [m for m in metric_data if m["Value"] is not None]
 
         # CloudWatch accepts max 1000 metric data points per call,
         # but best practice is batches of 20
