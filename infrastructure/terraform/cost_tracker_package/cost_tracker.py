@@ -397,9 +397,7 @@ def calculate_metrics(
 
     # Projected budget from actual spend trend
     projected_monthly = (
-        None
-        if actual_spend is None
-        else actual_spend / days_elapsed * days_in_month
+        None if actual_spend is None else actual_spend / days_elapsed * days_in_month
     )
 
     # Usage-based per-user costs
