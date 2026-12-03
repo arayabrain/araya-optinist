@@ -289,9 +289,22 @@ test.describe("Record Management", () => {
     await rows.nth(0).locator('input[type="checkbox"]').check()
     await rows.nth(1).locator('input[type="checkbox"]').check()
     await page.locator('button:has-text("COPY")').click()
+    // As in REC-03: a refused copy fails here with its status, so a total
+    // short of the expected one means a copy the list does not show
+    const copied = page.waitForResponse(
+      (r) => /\/experiments\/copy\//.test(r.url()),
+      { timeout: 90_000 },
+    )
     await page.locator('[role="dialog"] button:has-text("copy")').click()
+    const response = await copied
+    expect(
+      response.ok(),
+      `POST experiments/copy returned ${response.status()}: ${await response
+        .text()
+        .catch(() => "<no body>")}`,
+    ).toBeTruthy()
 
-    await expectRecordTotal(page, total + 2, 120_000)
+    await expectRecordTotal(page, total + 2, 60_000)
   })
 
   test("REC-09 - Delete multiple records", async ({ page }) => {
