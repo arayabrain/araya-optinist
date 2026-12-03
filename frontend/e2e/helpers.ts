@@ -237,6 +237,25 @@ export function expectDevelopmentTarget(what: string) {
   ).toBe(true)
 }
 
+// An opt-in AWS test runs off development only when it names what it changes there
+export type TargetScope =
+  | { live: string; devOnly?: never }
+  | { devOnly: string; live?: never }
+
+export function skipOffDevelopmentUnlessLive(
+  label: string,
+  scope: TargetScope,
+) {
+  if ("live" in scope) {
+    test.info().annotations.push({ type: "live", description: scope.live })
+    return
+  }
+  test.skip(
+    !isDevelopmentTarget(),
+    `${label}: development only: ${scope.devOnly}`,
+  )
+}
+
 export function isLiveTarget(): boolean {
   return !isLocalBaseUrl() && !isDevelopmentTarget()
 }

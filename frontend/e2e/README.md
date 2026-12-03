@@ -137,15 +137,16 @@ unassertable here: no `development-` alarm carries an SNS action
 (`critical_alerts_actions` is empty off production), so there is no notification
 path to exercise, and HEALTH-27 asserts the alarm's own evaluation instead.
 
-## Nothing that mutates ever runs against production
+## What may run against production
 
-Two lanes can be pointed at production, and both are read-only: `17-aws-health`
+The AWS and Stripe reads run on production read-only: `17-aws-health`
 and `18-stripe-audit`, under `HEALTH_ENV=subscr`. `runSql` sends every statement
 off the local stack through `assertReadOnly`, which strips comments, refuses
 multi-statement SQL and requires a leading `select` or `show`, and the Stripe
 helper is GET-only and refuses a live key.
 
-Every lane that writes refuses to start anywhere but development:
+Every lane that writes refuses to start anywhere but development, except the
+`live` tests of specs 15 and 16:
 
 - **`12-admin` and `13-account`** hold administrative privileges - they promote a
   role with a direct `UPDATE`, delete an account and proxy-sign-in as another
@@ -153,10 +154,17 @@ Every lane that writes refuses to start anywhere but development:
   localhost, so they cannot reach a deployed environment at all, production
   included. The one deletion destroys an account the run registered for the
   purpose.
-- **`15-premium-aws`, `16-storage-aws` and `19-checkout-probe`** assert their
-  BASE_URL contains `development-optinist` before touching anything, so a
-  mispointed invocation fails on its first line rather than mutating the
-  environment it was pointed at.
+- **`19-checkout-probe`** asserts its BASE_URL contains `development-optinist`
+  before touching anything, so a mispointed invocation fails on its first line
+  rather than mutating the environment it was pointed at.
+- **`15-premium-aws` and `16-storage-aws`** give every test a scope. A
+  `{ devOnly: "<why>" }` test skips off development. A `{ live: "<what it
+  changes>" }` test runs on any deployed target once its flag is set. It changes
+  only the test accounts' own data and premium assignments, but those
+  assignments take capacity from the same pool as real users, and an assign can
+  start an instance or scale ECS. The live tests are
+  PREM-04, 07, 08, 11, S3-01..03 and S3-21..23. Every AWS write, SQL write and
+  shared-instance change is `devOnly`.
 - **`22-disruptive`** additionally refuses when another account has been active
   in the last 30 minutes, and refuses when it cannot tell.
 - **`24-load`** loads rather than writes, and refuses any BASE_URL that is not
@@ -186,6 +194,25 @@ E2E_TARGET=prod npx playwright test e2e/17-aws-health.spec.ts
 E2E_TARGET=prod RUN_CLEANUP=1 npx playwright test e2e/99-cleanup.spec.ts
 ```
 
+The opt-in lanes, in this order, with `--retries 0`. The first command
+publishes a test record on the public page for some minutes. The second holds
+real premium assignments and publishes another test record, so run it in an
+agreed time slot. Run HEALTH-31 and HEALTH-33
+last: they check that the opt-in lanes left no premium resource behind.
+
+```bash
+E2E_TARGET=prod RUN_SLOW=1 RUN_S3_AWS=1 npx playwright test e2e/16-storage-aws.spec.ts -g "S3-0[123] " --retries 0
+E2E_TARGET=prod RUN_SLOW=1 RUN_S3_AWS=1 RUN_PREMIUM_AWS=1 npx playwright test e2e/15-premium-aws.spec.ts e2e/16-storage-aws.spec.ts -g "PREM-(04|07|08|11) |S3-2[123] " --retries 0
+E2E_TARGET=prod npx playwright test e2e/17-aws-health.spec.ts -g "HEALTH-3[13] "
+```
+
+Measured on production on 2026-12-02: the health and audit lane 3.5 min, the
+browser specs 11.3 min, S3-01/02 30 s, S3-03 3.8 min, PREM-04 3.1 min, PREM-07
+5.8 min, PREM-08 8.7 min, PREM-11 5.0 min, S3-22/23 11.3 min, HEALTH-31/33
+22 s, run after the premium lanes. HEALTH-33 polls for up to 17 min while
+more than one instance runs a premium task that no user holds: the manager
+keeps one warm and stops the rest on its 15-minute cycle.
+
 ```bash
 python3 infrastructure/scripts/manual_test_scan.py --check production --cases release \
   --user-email <the release premium account> -o scan-report.md
@@ -195,9 +222,10 @@ The scan requires a pinned target on production, either `--user-email` or
 `--user-id`: unpinned it selects the newest premium account, which on production
 is a paying customer, and reports their billing history as release results.
 
-**What runs there.** The lanes that mutate infrastructure, Stripe or the database
-refuse to start off development, and `12-admin` / `13-account` refuse anything but
-localhost, so the guards make the choice. What is left is the browser specs, which
+**What runs there.** The tests that mutate infrastructure, Stripe or the database
+skip or refuse off development, and `12-admin` / `13-account` refuse anything but
+localhost, so the guards make the choice. The opt-in lanes run only their `live`
+tests (above). What is left is the browser specs, which
 carry no environment gate: release sheets 01-05, 07, 08 and part of 10. They write
 as the test account, and `globalSetup` skips its cleanup off development, hence the
 sweep above; AUTH-04's registrations are outside it and need an admin.

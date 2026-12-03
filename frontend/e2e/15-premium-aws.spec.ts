@@ -45,7 +45,9 @@ import {
   TARGET_ENV,
   expectDevelopmentTarget,
   isDevelopmentTarget,
+  skipOffDevelopmentUnlessLive,
   startRun,
+  TargetScope,
   windowStart,
 } from "./helpers"
 
@@ -258,12 +260,11 @@ function latestManagerLine(pattern: string, sinceMs: number): string {
   return out === "None" ? "" : out
 }
 
-// devOnly names the AWS or SQL write that keeps a row on development
 function skipUnlessOptedIn(
   rows: string,
+  scope: TargetScope,
   user = PREMIUM_USER,
   name = "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-  devOnly?: string,
 ) {
   skipWithoutCreds(user, name)
   test.skip(
@@ -274,10 +275,7 @@ function skipUnlessOptedIn(
     isLocalBaseUrl(),
     `rows ${rows}: needs the deployed dev environment; BASE_URL is local`,
   )
-  test.skip(
-    !!devOnly && !isDevelopmentTarget(),
-    `rows ${rows}: development only, the row ${devOnly}`,
-  )
+  skipOffDevelopmentUnlessLive(`rows ${rows}`, scope)
   // A pass on retry hides real-AWS flakiness from the sign-off sheet
   expect(test.info().project.retries, "run this lane with --retries 0").toBe(0)
 }
@@ -501,7 +499,7 @@ test("PREM-01 - Premium login assigns a real tier and dedicated capacity really 
   page,
 }) => {
   const rows = "6205 / 6206 / 6207 / 415 / BT-1109"
-  skipUnlessOptedIn(rows)
+  skipUnlessOptedIn(rows, { devOnly: "no release row needs it on production" })
   test.setTimeout(TEST_TIMEOUT_MS)
 
   // No mocks: the login triggers the provider's real assign flow, and the
@@ -592,7 +590,9 @@ test("PREM-01 - Premium login assigns a real tier and dedicated capacity really 
 })
 
 test("PREM-02 - Assign, release, and reassign round-trip the real backend @slow", async () => {
-  skipUnlessOptedIn("6201 / 6203 / 6231 / BT-614 / BT-1109")
+  skipUnlessOptedIn("6201 / 6203 / 6231 / BT-614 / BT-1109", {
+    devOnly: "no release row needs it on production",
+  })
   test.setTimeout(TEST_TIMEOUT_MS * 2)
 
   // API-driven on purpose: PREM-01 already exercises the UI login half, and
@@ -747,7 +747,9 @@ test("PREM-02 - Assign, release, and reassign round-trip the real backend @slow"
 test("PREM-03 - A page refresh adopts the real assignment without re-assigning @slow", async ({
   page,
 }) => {
-  skipUnlessOptedIn("6202 / 6212 / 6213")
+  skipUnlessOptedIn("6202 / 6212 / 6213", {
+    devOnly: "no release row needs it on production",
+  })
   test.setTimeout(TEST_TIMEOUT_MS)
 
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
@@ -787,7 +789,9 @@ test("PREM-03 - A page refresh adopts the real assignment without re-assigning @
 
 test("PREM-04 - A browser-close beacon soft-releases; reopening inside the grace restores the same row @slow", async () => {
   const rows = "6208 / BT-615 / 603"
-  skipUnlessOptedIn(rows)
+  skipUnlessOptedIn(rows, {
+    live: "holds and soft-releases a premium assignment of the test account",
+  })
   test.setTimeout(TEST_TIMEOUT_MS)
 
   const { api, headers } = await apiLogin(
@@ -934,6 +938,7 @@ test("PREM-05 - Free-tier requests carry no premium routing headers @slow", asyn
 }) => {
   skipUnlessOptedIn(
     "6238 / 402",
+    { devOnly: "no release row needs it on production" },
     FREE_USER,
     "TEST_USER_EMAIL/TEST_USER_PASSWORD",
   )
@@ -998,7 +1003,9 @@ test("PREM-07 - Premium workflow runs end-to-end on the real dedicated instance 
   page,
 }) => {
   const rows = "604 / BT-602 / BT-607 / BT-608 / BT-609"
-  skipUnlessOptedIn(rows)
+  skipUnlessOptedIn(rows, {
+    live: "holds a premium assignment and runs one workflow on it",
+  })
   test.setTimeout(TEST_TIMEOUT_MS + RUN_TEST_TIMEOUT_MS)
 
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
@@ -1172,7 +1179,9 @@ test("PREM-08 - Concurrent workflows all complete on one dedicated instance @slo
   page,
 }) => {
   const rows = "605 / BT-610"
-  skipUnlessOptedIn(rows)
+  skipUnlessOptedIn(rows, {
+    live: "holds a premium assignment and runs three workflows on it",
+  })
   test.setTimeout(TEST_TIMEOUT_MS + RUN_TEST_TIMEOUT_MS + 10 * 60_000)
 
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
@@ -1316,12 +1325,7 @@ test("PREM-08 - Concurrent workflows all complete on one dedicated instance @slo
 
 test("PREM-06 - The sweep stops a released idle instance and keeps the last one warm @slow", async () => {
   const rows = "6221 / 6222"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "invokes the premium manager Lambda",
-  )
+  skipUnlessOptedIn(rows, { devOnly: "invokes the premium manager Lambda" })
   test.skip(
     !PREMIUM2_USER.email || !PREMIUM2_USER.password,
     `rows ${rows}: TEST_PREMIUM2_EMAIL/TEST_PREMIUM2_PASSWORD not set - needs two concurrent premium users`,
@@ -1540,12 +1544,10 @@ test("PREM-09 - The premium subscription row is real in the deployed RDS @slow",
 // consumed.
 test("PREM-10 - Terminating a premium instance reconciles its database row away @slow", async () => {
   const rows = "6226"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "writes SQL, invokes the premium manager Lambda and terminates an instance",
-  )
+  skipUnlessOptedIn(rows, {
+    devOnly:
+      "writes SQL, invokes the premium manager Lambda and terminates an instance",
+  })
   const sqlReason = sqlSkipReason()
   test.skip(!!sqlReason, `rows ${rows}: ${sqlReason}`)
   // The polls below (8 + 10 + 5 min) and the closing sweep's 5-min call
@@ -1651,7 +1653,9 @@ test("PREM-10 - Terminating a premium instance reconciles its database row away 
 // two users holding the same instance as dedicated.
 test("PREM-11 - Two users assigning at once never double-assign the pool @slow", async () => {
   const rows = "6204 / BT-603"
-  skipUnlessOptedIn(rows)
+  skipUnlessOptedIn(rows, {
+    live: "two test accounts assign at once and each holds an assignment",
+  })
   test.skip(
     !PREMIUM2_USER.email || !PREMIUM2_USER.password,
     `rows ${rows}: TEST_PREMIUM2_EMAIL/TEST_PREMIUM2_PASSWORD not set - a race needs two users`,
@@ -1666,13 +1670,6 @@ test("PREM-11 - Two users assigning at once never double-assign the pool @slow",
          WHERE is_standby = 0 AND status IN ('active', 'pending_release')
            AND ${where};`,
     )
-  // Someone else's assignment would make every count below ambiguous.
-  expect(
-    realRows("1 = 1"),
-    "the pool must start with no real user assignments - another tester or a " +
-      "lane that did not clean up still holds premium capacity",
-  ).toBe("0")
-
   const s1 = await apiLogin(PREMIUM_USER.email, PREMIUM_USER.password)
   const s2 = await apiLogin(PREMIUM2_USER.email, PREMIUM2_USER.password)
   try {
@@ -1686,6 +1683,12 @@ test("PREM-11 - Two users assigning at once never double-assign the pool @slow",
     }
     const [u1, u2] = [await userId(s1), await userId(s2)]
     expect(u1, "the two premium accounts must be different users").not.toBe(u2)
+    // Someone else's assignment makes the counts ambiguous; off development customers may hold one
+    expect(
+      realRows(isDevelopmentTarget() ? "1 = 1" : `user_id IN (${u1}, ${u2})`),
+      "the pool must start with no assignment to count - another tester or a " +
+        "lane that did not clean up still holds premium capacity",
+    ).toBe("0")
 
     const post = (s: typeof s1) => () =>
       s.api.post("/users/me/premium/assign", {
@@ -1792,12 +1795,7 @@ test("PREM-11 - Two users assigning at once never double-assign the pool @slow",
 // user's own dedicated instance, and skips outright if the grant is shared.
 test("PREM-12 - Stopping a user's premium task brings a replacement back to healthy @slow", async () => {
   const rows = "6216"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "stops the user's premium ECS task",
-  )
+  skipUnlessOptedIn(rows, { devOnly: "stops the user's premium ECS task" })
   test.setTimeout(TEST_TIMEOUT_MS)
 
   const { api, headers } = await apiLogin(
@@ -1987,12 +1985,9 @@ test("PREM-13 - A dedicated outage broadcasts to the second tab and logs one det
   page,
 }) => {
   const rows = "6237"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "blocks the instance's container port with iptables over SSM",
-  )
+  skipUnlessOptedIn(rows, {
+    devOnly: "blocks the instance's container port with iptables over SSM",
+  })
   test.setTimeout(TEST_TIMEOUT_MS + 15 * 60_000)
 
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
@@ -2230,12 +2225,9 @@ test("PREM-14 - User data stays accessible after migration to a different dedica
   page,
 }) => {
   const rows = "608"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "cools the pool, stages an instance and writes SQL",
-  )
+  skipUnlessOptedIn(rows, {
+    devOnly: "cools the pool, stages an instance and writes SQL",
+  })
   test.setTimeout(TEST_TIMEOUT_MS + RUN_TEST_TIMEOUT_MS + 20 * 60_000)
 
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
@@ -2558,12 +2550,9 @@ test("PREM-22 - The migration sweep refuses a user mid-workflow, then migrates a
   page,
 }) => {
   const rows = "6217"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "cools the pool, stages an instance and writes SQL",
-  )
+  skipUnlessOptedIn(rows, {
+    devOnly: "cools the pool, stages an instance and writes SQL",
+  })
   const sqlReason = sqlSkipReason()
   test.skip(!!sqlReason, `rows ${rows}: ${sqlReason}`)
   test.setTimeout(TEST_TIMEOUT_MS + RUN_TEST_TIMEOUT_MS + 30 * 60_000)
@@ -2774,12 +2763,7 @@ test("PREM-23 - Adoption of a pool-stranded assignment migrates inline to a dedi
   page,
 }) => {
   const rows = "6233"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "cools the pool and writes SQL",
-  )
+  skipUnlessOptedIn(rows, { devOnly: "cools the pool and writes SQL" })
   const sqlReason = sqlSkipReason()
   test.skip(!!sqlReason, `rows ${rows}: ${sqlReason}`)
   // The dedicated-or-cool staging can add a stop/start cycle on top of a
@@ -3033,12 +3017,9 @@ test("PREM-24 - The probe ladder's first doubling is real wall-clock; terminal R
   page,
 }) => {
   const rows = "6236"
-  skipUnlessOptedIn(
-    rows,
-    PREMIUM_USER,
-    "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD",
-    "blocks the instance's container port with iptables over SSM",
-  )
+  skipUnlessOptedIn(rows, {
+    devOnly: "blocks the instance's container port with iptables over SSM",
+  })
   test.setTimeout(TEST_TIMEOUT_MS + 15 * 60_000)
 
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)

@@ -52,6 +52,8 @@ import {
   TARGET_ENV,
   expectDevelopmentTarget,
   isDevelopmentTarget,
+  skipOffDevelopmentUnlessLive,
+  TargetScope,
   userBucketPrefix,
   windowStart,
 } from "./helpers"
@@ -515,11 +517,10 @@ async function enterAs(
   return { userId: body.id, bucket: bucket!, headers }
 }
 
-// devOnly names the shared or AWS-side write that keeps a row on development
 function skipUnlessOptedIn(
   rows: string,
+  scope: TargetScope,
   tier: Tier = FREE_TIER,
-  devOnly?: string,
 ) {
   skipWithoutCreds(tier.user, tier.credsName)
   test.skip(!tier.optedIn, `rows ${rows} [${tier.key}]: ${tier.optInHint}`)
@@ -527,10 +528,7 @@ function skipUnlessOptedIn(
     isLocalBaseUrl(),
     `rows ${rows} [${tier.key}]: needs the deployed dev environment (remote storage is S3 there, the local stack runs none); BASE_URL is local`,
   )
-  test.skip(
-    !!devOnly && !isDevelopmentTarget(),
-    `rows ${rows} [${tier.key}]: development only, the row ${devOnly}`,
-  )
+  skipOffDevelopmentUnlessLive(`rows ${rows} [${tier.key}]`, scope)
   // A pass on retry hides real-AWS flakiness from the sign-off sheet
   expect(test.info().project.retries, "run this lane with --retries 0").toBe(0)
 }
@@ -641,7 +639,13 @@ for (const tier of TIERS) {
   }) => {
     const rows =
       "403 / 528 / BT-1002 / BT-1003 / BT-1005 / BT-1006 / BT-1008 / BT-1111"
-    skipUnlessOptedIn(rows, tier)
+    skipUnlessOptedIn(
+      rows,
+      {
+        live: "uploads files to a workspace in the test account's own bucket, then deletes it",
+      },
+      tier,
+    )
     test.setTimeout(5 * 60_000)
 
     const { api, headers } = await apiLogin(tier.user.email, tier.user.password)
@@ -786,7 +790,13 @@ for (const tier of TIERS) {
       page,
     }) => {
       const rows = "406 / BT-1003 / BT-1009 / BT-1111"
-      skipUnlessOptedIn(rows, tier)
+      skipUnlessOptedIn(
+        rows,
+        {
+          live: "imports the sample to a workspace in the test account's own bucket, then deletes it",
+        },
+        tier,
+      )
       test.setTimeout(10 * 60_000 + tier.setupBudgetMs)
 
       const { bucket, headers } = await enterAs(page, tier, rows)
@@ -885,7 +895,13 @@ for (const tier of TIERS) {
       request,
     }) => {
       const rows = "607 / BT-1004 / BT-1009"
-      skipUnlessOptedIn(rows, tier)
+      skipUnlessOptedIn(
+        rows,
+        {
+          live: "runs a workflow and publishes its record on the public page for some minutes",
+        },
+        tier,
+      )
       test.setTimeout(RUN_TEST_TIMEOUT_MS + 20 * 60_000 + tier.setupBudgetMs)
 
       const {
@@ -1135,22 +1151,28 @@ for (const tier of TIERS) {
         ) => {
           try {
             const res = await run()
-            if (!res.ok()) {
-              console.log(
-                `[16-storage-aws] ${id} teardown ${what}: ${res.status()}`,
-              )
-            }
+            if (res.ok()) return true
+            console.log(
+              `[16-storage-aws] ${id} teardown ${what}: ${res.status()}`,
+            )
           } catch (e) {
             console.log(`[16-storage-aws] ${id} teardown ${what} threw: ${e}`)
           }
+          return false
         }
         if (recordId) {
-          await cleanup("publish-off", () =>
+          const off = await cleanup("publish-off", () =>
             page.request.post(
               `${apiUrl()}/api/dataview/publish/${recordId}/off`,
               { headers: teardown, timeout: UPLOAD_TIMEOUT_MS },
             ),
           )
+          // Soft, so it cannot mask the row's own verdict
+          if (!isDevelopmentTarget()) {
+            expect
+              .soft(off, `record ${recordId} may still be on the public page`)
+              .toBe(true)
+          }
         }
         await cleanup("workspace-delete", () =>
           page.request.delete(`${apiUrl()}/workspace/${wsId}`, {
@@ -1227,11 +1249,9 @@ test.describe("Published sync error and recovery on real S3", () => {
     page,
     browser,
   }) => {
-    skipUnlessOptedIn(
-      "717 / 718 / BT-719 / 2031",
-      FREE_TIER,
-      "removes and restores experiment.yaml with aws s3 rm/cp",
-    )
+    skipUnlessOptedIn("717 / 718 / BT-719 / 2031", {
+      devOnly: "removes and restores experiment.yaml with aws s3 rm/cp",
+    })
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 20 * 60_000)
 
     await gotoDashboard(page)
@@ -1480,11 +1500,9 @@ test.describe("Publish repair and batch sync on the real free tier", () => {
   test("S3-05 - Publish repairs broken local configs from S3, and five rapid publishes drain in one sync run @slow", async ({
     page,
   }) => {
-    skipUnlessOptedIn(
-      "723 / 727",
-      FREE_TIER,
-      "writes files inside the shared free-tier container over SSM",
-    )
+    skipUnlessOptedIn("723 / 727", {
+      devOnly: "writes files inside the shared free-tier container over SSM",
+    })
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 35 * 60_000)
 
     await gotoDashboard(page)
@@ -1953,7 +1971,7 @@ test.describe("Publish sync status transitions on the real tiers", () => {
   test("S3-06 - A published record stuck at error self-heals to synced on the first public read @slow", async ({
     page,
   }) => {
-    skipUnlessOptedIn("726", FREE_TIER, "writes the sync status with SQL")
+    skipUnlessOptedIn("726", { devOnly: "writes the sync status with SQL" })
     // The public read's own poll, plus the tick alignment before the injection.
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 28 * 60_000)
 
@@ -2068,11 +2086,9 @@ test.describe("Publish sync status transitions on the real tiers", () => {
   test("S3-07 - The sync job carries a publish to synced, fails it to error when S3 loses the config, and retries it back into a public 200 @slow", async ({
     page,
   }) => {
-    skipUnlessOptedIn(
-      "720 / 721 / 722 / 2032",
-      FREE_TIER,
-      "moves S3 objects aside and writes the sync status with SQL",
-    )
+    skipUnlessOptedIn("720 / 721 / 722 / 2032", {
+      devOnly: "moves S3 objects aside and writes the sync status with SQL",
+    })
     // Three settle windows, their CloudWatch polls, and the public read the
     // last act now waits out.
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 62 * 60_000)
@@ -2243,11 +2259,9 @@ test.describe("Publish sync status transitions on the real tiers", () => {
     page,
     browser,
   }) => {
-    skipUnlessOptedIn(
-      "725",
-      FREE_TIER,
-      "moves experiment.yaml aside with aws s3 rm/cp",
-    )
+    skipUnlessOptedIn("725", {
+      devOnly: "moves experiment.yaml aside with aws s3 rm/cp",
+    })
     test.setTimeout(RUN_TEST_TIMEOUT_MS + 30 * 60_000)
 
     const wsName = "e2e-s3pending"

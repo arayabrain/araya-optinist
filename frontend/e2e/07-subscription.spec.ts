@@ -338,7 +338,7 @@ const PREMIUM_SUBSCRIPTION = {
   id: 12,
   plan_id: 2,
   user_id: 1,
-  expiration: "2027-06-07T12:34:56",
+  expiration: "2027-06-07T12:34:56+00:00",
   is_expired: false,
   scheduled_downgrade: false,
   status: 2,
@@ -500,9 +500,7 @@ test.describe("Invoice page and subscription transitions (mocked billing)", () =
     await expect(confirm).toBeVisible({ timeout: 15_000 })
     // The date access actually ends, taken from the subscription rather than
     // written into the test
-    const endsOn = new Date(PREMIUM_SUBSCRIPTION.expiration).toLocaleDateString(
-      "en-US",
-    )
+    const endsOn = await localDate(page, PREMIUM_SUBSCRIPTION.expiration)
     await expect(
       confirm.getByText(`Your subscription will be canceled at ${endsOn}.`),
     ).toBeVisible()
@@ -602,7 +600,7 @@ test.describe("Invoice page and subscription transitions (mocked billing)", () =
   test("SUB-22 - The account caption follows the subscription state", async ({
     page,
   }) => {
-    const trialEnd = "2026-12-31T00:00:00"
+    const trialEnd = "2026-12-31T12:00:00+00:00"
     const cases: [Partial<typeof PREMIUM_SUBSCRIPTION>, string, string][] = [
       [{}, "Renew on", PREMIUM_SUBSCRIPTION.expiration],
       [
@@ -652,7 +650,7 @@ test.describe("Invoice page and subscription transitions (mocked billing)", () =
   test("SUB-24 - The success page names the trial end and links home", async ({
     page,
   }) => {
-    const trialEnd = "2026-12-31T00:00:00"
+    const trialEnd = "2026-12-31T12:00:00+00:00"
     await mockPremiumBilling(page, { is_trial: true, trial_end: trialEnd })
     await page.route(
       "**/api/subsc/checkout/validate-checkout-session",

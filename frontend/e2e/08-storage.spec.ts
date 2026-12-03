@@ -173,11 +173,12 @@ test("STO-10 - A failed assignment announces the shared fallback", async ({
   page,
 }) => {
   skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
-  // An assign answer that is neither assigned nor retryable: the error branch
+  // The backend's only non-retryable failure: 503 with a detail
   await mockPremiumAssignment(page, { scaling: true })
   await page.route("**/users/me/premium/assign", (route) =>
     route.fulfill({
-      json: { message: "No premium instance is available", assigned: false },
+      status: 503,
+      json: { detail: "No premium instance is available" },
     }),
   )
   const assigned = page.waitForRequest((r) =>
@@ -186,9 +187,10 @@ test("STO-10 - A failed assignment announces the shared fallback", async ({
   await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
   await assigned
 
+  // The notice shows the axios status line today, not the detail
   await expect(
     page.getByText(
-      "Premium assignment issue: No premium instance is available. Falling back to shared resources.",
+      /^Premium assignment issue: Request failed with status code 503\. Falling back to shared resources\.$/,
     ),
   ).toBeVisible({ timeout: 30_000 })
   await expect(page.locator(`text=${DEDICATED_SNACKBAR}`)).toHaveCount(0)

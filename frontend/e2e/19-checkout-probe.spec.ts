@@ -337,8 +337,8 @@ test.describe("Real Stripe checkout hand-off", () => {
 // is worth recording: filling the card and clicking Subscribe fires
 // api.hcaptcha.com/getcaptcha, so Stripe gates its hosted checkout behind a
 // CAPTCHA. Every field validates and the button is enabled - the flow simply
-// stops there. Rows BT-904 / BT-905 / 231 / 293 stay manual for that reason,
-// not for want of a fixture.
+// stops there. Rows BT-904 / 231 / 293 stay manual for that reason, not for
+// want of a fixture. SUB-24 checks BT-905's success page with a mocked answer.
 //
 // Also learned from the hosted page, and asserted in CHECKOUT-02: the dev
 // Premium price carries a 30-day free trial, so a completed purchase here would
