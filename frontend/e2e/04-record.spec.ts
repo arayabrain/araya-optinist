@@ -27,6 +27,40 @@ async function firstRecordRow(page: Page) {
   return row
 }
 
+// The table pages on the client, 10 rows by default, so once the workspace
+// holds a full page a copy or a delete no longer changes the rows on screen.
+// The pager's "1–10 of N" counts the whole list. A workspace that keeps
+// earlier runs' records (production's, where global setup does not clear it)
+// is past one page.
+async function readRecordTotal(page: Page): Promise<number> {
+  const pager = page.locator(
+    'div.MuiPaper-root:has([data-testid="select-all-checkbox"]) ' +
+      ".MuiTablePagination-displayedRows",
+  )
+  const match = (await pager.textContent())?.trim().match(/of (\d+)$/)
+  return match ? Number(match[1]) : NaN
+}
+
+async function recordTotal(page: Page): Promise<number> {
+  let total = NaN
+  await expect
+    .poll(async () => (total = await readRecordTotal(page)), {
+      message: "the record table's pager shows no total",
+      timeout: 15_000,
+    })
+    .not.toBeNaN()
+  return total
+}
+
+async function expectRecordTotal(page: Page, total: number, timeout: number) {
+  await expect
+    .poll(() => readRecordTotal(page), {
+      message: "records counted by the table's pager",
+      timeout,
+    })
+    .toBe(total)
+}
+
 test.describe("Record Management", () => {
   test.use({ storageState: freeStorageState() })
 
@@ -105,9 +139,7 @@ test.describe("Record Management", () => {
     test.setTimeout(120_000)
     const row = await firstRecordRow(page)
 
-    const rowCount = await page
-      .locator('tr:has([data-testid="reproduce-button"])')
-      .count()
+    const total = await recordTotal(page)
 
     await row.locator('input[type="checkbox"]').check()
     await page.locator('button:has-text("COPY")').click()
@@ -127,9 +159,7 @@ test.describe("Record Management", () => {
         .catch(() => "<no body>")}`,
     ).toBeTruthy()
 
-    await expect(
-      page.locator('tr:has([data-testid="reproduce-button"])'),
-    ).toHaveCount(rowCount + 1, { timeout: 60_000 })
+    await expectRecordTotal(page, total + 1, 60_000)
   })
 
   test("REC-04 - Delete single record", async ({ page }) => {
@@ -146,17 +176,13 @@ test.describe("Record Management", () => {
       await row.locator('input[type="checkbox"]').uncheck()
     }
 
-    const rowCount = await page
-      .locator('tr:has([data-testid="reproduce-button"])')
-      .count()
+    const total = await recordTotal(page)
 
     await copyRow.locator('input[type="checkbox"]').check()
     await page.locator('[data-testid="delete-selected-button"]').click()
     await page.locator('[role="dialog"] button:has-text("delete")').click()
 
-    await expect(
-      page.locator('tr:has([data-testid="reproduce-button"])'),
-    ).toHaveCount(rowCount - 1, { timeout: 60_000 })
+    await expectRecordTotal(page, total - 1, 60_000)
   })
 
   test("REC-05 - Download workflow file", async ({ page }) => {
@@ -257,15 +283,28 @@ test.describe("Record Management", () => {
   test("REC-08 - Copy multiple records", async ({ page }) => {
     test.setTimeout(180_000)
     const rows = page.locator('tr:has([data-testid="reproduce-button"])')
-    const rowCount = await rows.count()
-    expect(rowCount).toBeGreaterThanOrEqual(2)
+    expect(await rows.count()).toBeGreaterThanOrEqual(2)
+    const total = await recordTotal(page)
 
     await rows.nth(0).locator('input[type="checkbox"]').check()
     await rows.nth(1).locator('input[type="checkbox"]').check()
     await page.locator('button:has-text("COPY")').click()
+    // As in REC-03: a refused copy fails here with its status, so a total
+    // short of the expected one means a copy the list does not show
+    const copied = page.waitForResponse(
+      (r) => /\/experiments\/copy\//.test(r.url()),
+      { timeout: 90_000 },
+    )
     await page.locator('[role="dialog"] button:has-text("copy")').click()
+    const response = await copied
+    expect(
+      response.ok(),
+      `POST experiments/copy returned ${response.status()}: ${await response
+        .text()
+        .catch(() => "<no body>")}`,
+    ).toBeTruthy()
 
-    await expect(rows).toHaveCount(rowCount + 2, { timeout: 120_000 })
+    await expectRecordTotal(page, total + 2, 60_000)
   })
 
   test("REC-09 - Delete multiple records", async ({ page }) => {
@@ -274,14 +313,13 @@ test.describe("Record Management", () => {
     // The copies REC-08 leaves behind, waited for rather than probed
     await expect(copies.nth(1)).toBeVisible({ timeout: 30_000 })
 
-    const rows = page.locator('tr:has([data-testid="reproduce-button"])')
-    const rowCount = await rows.count()
+    const total = await recordTotal(page)
 
     await copies.nth(0).locator('input[type="checkbox"]').check()
     await copies.nth(1).locator('input[type="checkbox"]').check()
     await page.locator('[data-testid="delete-selected-button"]').click()
     await page.locator('[role="dialog"] button:has-text("delete")').click()
 
-    await expect(rows).toHaveCount(rowCount - 2, { timeout: 120_000 })
+    await expectRecordTotal(page, total - 2, 120_000)
   })
 })
