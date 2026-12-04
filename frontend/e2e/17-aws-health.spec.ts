@@ -380,10 +380,12 @@ test.describe("Compute and routing", () => {
       for (const task of details) {
         // ECS normally fills stoppedReason. Without one the containers decide:
         // a stop request ends them with 0, or 143 on SIGTERM; any other exit
-        // is the container failing on its own.
+        // is the container failing on its own. No container record is no
+        // evidence either way, so it fails.
         const stoppedRoutinely = task.reason
           ? routine.test(task.reason)
-          : task.containers.every((c) => [0, 143].includes(c.exitCode ?? -1))
+          : task.containers.length > 0 &&
+            task.containers.every((c) => [0, 143].includes(c.exitCode ?? -1))
         const exits = task.containers
           .map(
             (c) =>
@@ -394,7 +396,7 @@ test.describe("Compute and routing", () => {
         expect(
           stoppedRoutinely,
           `${task.group} stopped for a non-routine reason ` +
-            `"${task.reason ?? ""}"; containers: ${exits}`,
+            `"${task.reason ?? ""}"; containers: ${exits || "none recorded"}`,
         ).toBe(true)
       }
     }
@@ -746,9 +748,11 @@ test.describe("Storage and database", () => {
     )
 
     // Each per-user bucket must carry its OWN user's id, or two users share one.
+    // The prefix is deployment data, so it is matched literally.
+    const literalPrefix = bucketPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     for (const [id, name] of perUserRows) {
       expect(name, `user ${id}'s bucket naming contract`).toMatch(
-        new RegExp(`^${bucketPrefix}${id}-[0-9a-f]{10}$`),
+        new RegExp(`^${literalPrefix}${id}-[0-9a-f]{10}$`),
       )
     }
 
