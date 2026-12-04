@@ -65,13 +65,16 @@ CURRENCY = {1: "usd", 2: "jpy"}
 # checks named on its Scripted note. --cases release relabels the report with
 # these BT numbers; everything else on the release sheets stays manual / e2e.
 RELEASE_MAP = [
+    ("08 Subscription", "BT-808", ["all-subscriptions"]),
+    ("08 Subscription", "BT-809", ["catalog-exact", "catalog-text"]),
     ("09 Subscription Registration", "BT-909", ["2018", "2009"]),
-    ("09 Subscription Registration", "BT-910", ["2016"]),
-    ("09 Subscription Registration", "BT-911", ["930", "931"]),
-    ("09 Subscription Registration", "BT-912", ["2013", "2016"]),
-    ("09 Subscription Registration", "BT-913", ["932"]),
-    ("09 Subscription Registration", "BT-914", ["934", "923"]),
-    ("09 Subscription Registration", "BT-923", ["920", "921"]),
+    ("09 Subscription Registration", "BT-910", ["2016", "all-accounts"]),
+    ("09 Subscription Registration", "BT-911", ["930", "931", "all-subscriptions"]),
+    ("09 Subscription Registration", "BT-912", ["2013", "2016", "all-accounts"]),
+    ("09 Subscription Registration", "BT-913", ["932", "all-subscriptions"]),
+    ("09 Subscription Registration", "BT-914", ["934", "923", "all-invoices"]),
+    ("09 Subscription Registration", "BT-923", ["920", "921", "webhook-delivery"]),
+    ("09 Subscription Registration", "BT-924", ["catalog-exact"]),
     ("11 AWS Monitoring", "BT-1108", ["2027"]),
     ("11 AWS Monitoring", "BT-1110", ["2028"]),
 ]
@@ -179,8 +182,17 @@ def audit_queries(user_id, user_email=None):
         (
             "plans",
             "SELECT id,name,price,billing_cycle,currency,status,"
-            "IFNULL(stripe_product_id,''),IFNULL(stripe_price_id,'')"
+            "IFNULL(stripe_product_id,''),IFNULL(stripe_price_id,''),"
+            "IFNULL(REGEXP_SUBSTR(features,'[0-9]+ ?GB'),'')"
             " FROM subscription_plans ORDER BY id",
+        ),
+        (
+            "accounts",
+            "SELECT sua.user_id, sua.provider_customer_id, IFNULL(u.active,0),"
+            " IFNULL(su.plan_id,''), IFNULL(su.expiration,'')"
+            " FROM subscription_user_accounts sua"
+            " LEFT JOIN users u ON u.id=sua.user_id"
+            " LEFT JOIN subscription_users su ON su.user_id=sua.user_id",
         ),
         (
             "orphan_su",
@@ -342,6 +354,15 @@ def inv_tax(i):
         t.get("amount", 0)
         for t in i.get("total_taxes") or i.get("total_tax_amounts") or []
     )
+
+
+def inv_unit(i):
+    # line.price became line.pricing in newer Stripe APIs
+    line = i["lines"]["data"][0]
+    old = (line.get("price") or {}).get("unit_amount")
+    if old is not None:
+        return old
+    return int(float(line["pricing"]["unit_amount_decimal"]))
 
 
 def main():
@@ -608,6 +629,7 @@ def main():
                 "currency": CURRENCY.get(int(r[4]), r[4]),
                 "product": r[6],
                 "price_id": r[7],
+                "storage_gb": re.sub(r"\D", "", r[8]),
             }
             for r in db.get("plans", [])
         ]
@@ -781,6 +803,204 @@ def main():
                 f" {'included' if h in ok_hook else 'NOT included'})"
                 for h in hooks
             ],
+        )
+
+        # Catalogue rows over every product, then invariants over every account.
+        plan_products = {p["product"] for p in plans if p["product"]}
+        extra = sorted(p["name"] for p in products if p["id"] not in plan_products)
+        add(
+            "09",
+            "catalog-exact",
+            "PASS" if not extra and len(products) == len(plan_products) else "FAIL",
+            f"{len(products)} active products for {len(plan_products)} DB plans;"
+            f" not a DB plan: {extra or 'none'}",
+        )
+        text_bad = []
+        linked = [p for p in plans if p["product"]]
+        for plan in linked:
+            desc = (by_prod.get(plan["product"]) or {}).get("description") or ""
+            sizes = set(re.findall(r"(\d+)\s*GB", desc))
+            if not desc.strip():
+                text_bad.append(f"{plan['name']}: no description")
+            elif sizes - {plan["storage_gb"]}:
+                text_bad.append(
+                    f"{plan['name']}: description says {sorted(sizes)} GB,"
+                    f" plan has {plan['storage_gb']} GB"
+                )
+        add(
+            "09",
+            "catalog-text",
+            "PASS" if linked and not text_bad else "FAIL",
+            f"{len(linked)} plan descriptions; problems: {text_bad or 'none'}",
+        )
+
+        def stripe_all(path, **params):
+            out, after = [], None
+            while True:
+                page = stripe_get(
+                    key,
+                    path,
+                    limit=100,
+                    **params,
+                    **({"starting_after": after} if after else {}),
+                )
+                if "_status" in page:
+                    sys.exit(f"Stripe GET {path} failed: {page['_status']}")
+                out += page.get("data", [])
+                if not page.get("has_more"):
+                    return out
+                after = out[-1]["id"]
+
+        accounts = db.get("accounts", [])
+        paid_prices = {p["price_id"] for p in plans if p["price"] > 0 and p["price_id"]}
+        subs_by_cus = {}
+        for s in stripe_all("/v1/subscriptions", status="all"):
+            subs_by_cus.setdefault(s["customer"], []).append(s)
+        now = datetime.now(timezone.utc)
+        tolerance = 90 if prod else 3 * 86400 + 90
+        id_bad, state_bad, inv_bad = [], [], []
+        current = invoices = 0
+        users = [a[0] for a in accounts]
+        cus_ids = [a[1] for a in accounts]
+        id_bad += [
+            f"user {u}: {users.count(u)} account rows"
+            for u in set(users)
+            if users.count(u) > 1
+        ]
+        id_bad += [
+            f"a customer id on {cus_ids.count(c)} rows"
+            for c in set(cus_ids)
+            if cus_ids.count(c) > 1
+        ]
+        for uid, cus_id, active, plan_id, expiration in accounts:
+            cus = stripe_get(key, f"/v1/customers/{cus_id}")
+            if cus.get("id") != cus_id or cus.get("deleted"):
+                id_bad.append(f"user {uid}: stored customer does not resolve")
+                continue
+            if cus.get("metadata", {}).get("user_id") not in (None, uid):
+                id_bad.append(f"user {uid}: customer metadata names another user")
+            live = [
+                s
+                for s in subs_by_cus.get(cus_id, [])
+                if s["status"] in ("active", "trialing")
+            ]
+            is_current = (
+                active == "1"
+                and plan_id
+                and any(p["id"] == int(plan_id) and p["price"] > 0 for p in plans)
+                and expiration
+                and parse_dt(expiration) > now
+            )
+            if not is_current:
+                if live:
+                    state_bad.append(
+                        f"user {uid}: Stripe bills a subscription the DB does not grant"
+                    )
+            elif len(live) != 1:
+                state_bad.append(
+                    f"user {uid}: premium in DB, {len(live)} live subscriptions"
+                )
+            else:
+                current += 1
+                sub = live[0]
+                item = sub["items"]["data"][0]
+                end = (
+                    sub.get("trial_end")
+                    if sub["status"] == "trialing"
+                    else (
+                        sub.get("current_period_end") or item.get("current_period_end")
+                    )
+                )
+                end_dt = datetime.fromtimestamp(end, tz=timezone.utc)
+                if item["price"]["id"] not in paid_prices:
+                    state_bad.append(
+                        f"user {uid}: subscription is not on a DB plan price"
+                    )
+                if end_dt <= now:
+                    state_bad.append(f"user {uid}: period end is not in the future")
+                if abs((end_dt - parse_dt(expiration)).total_seconds()) > tolerance:
+                    state_bad.append(
+                        f"user {uid}: expiration differs from the period end"
+                    )
+            subs = {s["id"]: s for s in subs_by_cus.get(cus_id, [])}
+            for inv in stripe_all("/v1/invoices", customer=cus_id):
+                sub = subs.get(
+                    inv.get("subscription")
+                    or (
+                        (
+                            (inv.get("parent") or {}).get("subscription_details") or {}
+                        ).get("subscription")
+                    )
+                )
+                if not sub or inv["billing_reason"] not in (
+                    "subscription_create",
+                    "subscription_cycle",
+                ):
+                    continue
+                invoices += 1
+                if (
+                    inv["billing_reason"] == "subscription_create"
+                    and inv["status"] != "paid"
+                ):
+                    inv_bad.append(f"user {uid}: first invoice is {inv['status']}")
+                if inv["subtotal"] == 0:
+                    continue
+                jp = (inv.get("customer_address") or {}).get("country") == "JP"
+                unit = inv_unit(inv)
+                tax = inv_tax(inv)
+                if (
+                    inv["subtotal"] != unit
+                    or (jp and tax != round(unit * 0.1))
+                    or inv["total"] != inv["subtotal"] + tax
+                ):
+                    inv_bad.append(
+                        f"user {uid}: invoice {inv['subtotal']}+{tax}={inv['total']}"
+                        f" for a {unit} price"
+                    )
+        add(
+            "09",
+            "all-accounts",
+            "PASS" if accounts and not id_bad else "FAIL",
+            f"{len(accounts)} account rows resolve to their own Stripe customer;"
+            f" problems: {id_bad or 'none'}",
+        )
+        add(
+            "09",
+            "all-subscriptions",
+            "PASS" if accounts and not state_bad else "FAIL",
+            f"{len(accounts)} accounts, {current} with a current premium plan;"
+            f" problems: {state_bad or 'none'}",
+        )
+        add(
+            "09",
+            "all-invoices",
+            "PASS" if invoices and not inv_bad else "FAIL",
+            f"{invoices} subscription invoices; problems: {inv_bad or 'none'}",
+        )
+
+        # Delivery state lives on the event: pending or failed shows up here.
+        hour_ago = int(now.timestamp()) - 3600
+        undelivered = [
+            e
+            for e in stripe_all("/v1/events", delivery_success="false")
+            if e["created"] < hour_ago
+        ]
+        recent = stripe_get(
+            key, "/v1/events", type="checkout.session.completed", limit=1
+        )
+        if "_status" in recent:
+            sys.exit(f"Stripe GET /v1/events failed: {recent['_status']}")
+        recent = recent.get("data", [])
+        add(
+            "09",
+            "webhook-delivery",
+            "FAIL"
+            if undelivered
+            else ("PASS" if recent and recent[0]["pending_webhooks"] == 0 else "INFO"),
+            f"{len(undelivered)} events older than 1h not delivered"
+            f" {sorted({e['type'] for e in undelivered}) or ''};"
+            f" latest checkout.session.completed pending_webhooks="
+            f"{recent[0]['pending_webhooks'] if recent else 'none in 30 days'}",
         )
 
         ck_events = stripe_get(
@@ -1457,11 +1677,11 @@ def main():
         ),
         (
             "09",
-            "909-916",
+            "909-913/915/916",
             "browser behaviour on the Stripe-hosted checkout form; 909/910"
             " are pinned by test_checkout_session_tax_config.py",
         ),
-        ("09", "918/919/922", "fresh-checkout log and dashboard observations"),
+        ("09", "918/922", "fresh-checkout log and dashboard observations"),
         (
             "20",
             "2000-2007",
@@ -1499,6 +1719,7 @@ def main():
                     detail += [f"# system check {r}: {s}"] + d
             render.append((sheet, bt, status, evidence, detail))
         sheet_titles = [
+            ("08 Subscription", "Release 08 Subscription"),
             ("09 Subscription Registration", "Release 09 Subscription Registration"),
             ("11 AWS Monitoring", "Release 11 AWS Monitoring"),
         ]

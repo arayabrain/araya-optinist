@@ -124,6 +124,10 @@ class ExptConfigReader:
         config = ConfigReader.read(filepath)
         assert config, f"Invalid config yaml file: [{filepath}] [{config}]"
 
+        # An unquoted digits-only id loads as a number: the directory name is the id
+        if not isinstance(config.get("unique_id"), str):
+            config["unique_id"] = unique_id
+
         return cls._create_experiment_config(config)
 
     @classmethod

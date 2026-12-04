@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test"
 import {
   dismissStorageWarning,
   ensureRegisteredUser,
+  skipOnLiveTarget,
   FREE_USER,
   localStackSkipReason,
   login,
@@ -49,6 +50,10 @@ test.describe("Login", () => {
     // A comma-selector .first() passes while the other half has regressed
     await expect(page.locator('[data-testid="error-email"]')).toBeVisible()
     await expect(page.locator('[data-testid="error-password"]')).toBeVisible()
+    // Each field carries its own required message, not one shared banner
+    for (const field of ["error-email", "error-password"]) {
+      await expect(page.getByTestId(field)).toHaveText("This field is required")
+    }
     await expect(page).toHaveURL(/\/login/)
   })
 
@@ -60,6 +65,7 @@ test.describe("Login", () => {
     page,
   }) => {
     // Registers a fresh (never-verified) account, then tries to log in with it
+    skipOnLiveTarget("AUTH-04")
     test.setTimeout(120_000)
     const unverifiedEmail = `e2e_unverified_${Date.now()}@test.com`
 

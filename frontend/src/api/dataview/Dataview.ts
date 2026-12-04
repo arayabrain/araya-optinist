@@ -34,8 +34,10 @@ export async function publicDataviewReproduceWorkflowApi(
   workspaceId: number,
   uid: string,
 ): Promise<WorkflowWithResultDTO> {
+  // A 202 is the "not yet synced" answer: it must reject so the caller retries
   const response = await axios.get(
     `/api/public/dataview/workflow/reproduce/${workspaceId}/${uid}`,
+    { validateStatus: (status) => status === 200 },
   )
   return response.data
 }
