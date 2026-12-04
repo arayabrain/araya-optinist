@@ -3,6 +3,7 @@ import { execSync } from "child_process"
 import { test, expect } from "@playwright/test"
 
 import {
+  apiLogin,
   AWS_REGION,
   awsJson,
   BACKGROUND_LOG_GROUP as BACKGROUND_LOG,
@@ -19,6 +20,7 @@ import {
   sqlLiteral,
   sqlSkipReason,
   TARGET_ENV,
+  userBucketPrefix,
 } from "./helpers"
 
 // Read-only truth for the AWS Monitoring sheets (BT-1101..1108, BT-1111,
@@ -58,7 +60,6 @@ const FREE_TG = `${ENV}-optinist-tg`
 const PUBLIC_TG = `${ENV}-optinist-public-tg`
 const RDS_INSTANCE = `${ENV}-optinist-cloud-rds`
 const METRIC_NAMESPACE = `OptiNiSt/BackgroundJobs/${ENV}`
-const BUCKET_PREFIX = `${ENV}-optinist-user-`
 
 // Terraform declares these for every environment. Per-user premium target-group
 // alarms are deliberately absent: they come and go with the assignment pool.
@@ -350,9 +351,20 @@ test.describe("Compute and routing", () => {
         `--query 'taskArns[]'`,
     )
     if (stopped.length > 0) {
-      const details = awsJson<{ group: string; reason: string }[]>(
+      const details = awsJson<
+        {
+          group: string
+          reason: string | null
+          containers: {
+            name: string
+            exitCode: number | null
+            reason: string | null
+          }[]
+        }[]
+      >(
         `ecs describe-tasks --cluster ${CLUSTER} --tasks ${stopped.join(" ")} ` +
-          `--query 'tasks[].{group:group,reason:stoppedReason}'`,
+          `--query 'tasks[].{group:group,reason:stoppedReason,containers:` +
+          `containers[].{name:name,exitCode:exitCode,reason:reason}}'`,
       )
       // A scale-down or a deployment replaces tasks by design; an OOM kill, a
       // failed container or an essential-container exit does not. A free-tier
@@ -360,12 +372,32 @@ test.describe("Compute and routing", () => {
       // ECS reason for that, "container instance is in DRAINING state", is a
       // routine stop too. A manual drain or an instance refresh produces the
       // same reason, so this cannot tell them apart; the lane only asks
-      // whether the stop was a fault.
+      // whether the stop was a fault. A replaced host (a Terraform apply, the
+      // ASG, an instance refresh) stops its tasks with "Host EC2 (instance
+      // <id>) terminated.", and ECS keeps that record for about an hour.
+      const routine =
+        /scal|deployment|user|service|in DRAINING state|^Host EC2 \(instance [^)]+\) terminated/i
       for (const task of details) {
+        // ECS normally fills stoppedReason. Without one the containers decide:
+        // a stop request ends them with 0, or 143 on SIGTERM; any other exit
+        // is the container failing on its own. No container record is no
+        // evidence either way, so it fails.
+        const stoppedRoutinely = task.reason
+          ? routine.test(task.reason)
+          : task.containers.length > 0 &&
+            task.containers.every((c) => [0, 143].includes(c.exitCode ?? -1))
+        const exits = task.containers
+          .map(
+            (c) =>
+              `${c.name} exit ${c.exitCode ?? "none"}` +
+              (c.reason ? ` (${c.reason})` : ""),
+          )
+          .join(", ")
         expect(
-          task.reason || "",
-          `${task.group} stopped for a non-routine reason`,
-        ).toMatch(/scal|deployment|Scaling|user|service|in DRAINING state/i)
+          stoppedRoutinely,
+          `${task.group} stopped for a non-routine reason ` +
+            `"${task.reason ?? ""}"; containers: ${exits || "none recorded"}`,
+        ).toBe(true)
       }
     }
   })
@@ -664,7 +696,7 @@ test.describe("Storage and database", () => {
   })
 
   test("HEALTH-09 - every bucket the database names really exists", () => {
-    skipUnlessDeployed("BT-1111 / 1216")
+    skipUnlessDeployed("BT-1008 / BT-1111 / 1216")
     const reason = sqlSkipReason()
     expect(reason, "rows BT-1111 / 1216 need the deployed RDS over SSM").toBe(
       "",
@@ -691,12 +723,13 @@ test.describe("Storage and database", () => {
     // naming contract only binds the buckets that are per-user. Counting them
     // is also what keeps this test honest: with a wrong prefix every declared
     // name still answers head-bucket and the contract loop iterates nothing.
+    const bucketPrefix = userBucketPrefix()
     const perUserRows = declaredRows.filter(([, name]) =>
-      name.startsWith(BUCKET_PREFIX),
+      name.startsWith(bucketPrefix),
     )
     expect(
       perUserRows.length,
-      `no declared bucket starts with ${BUCKET_PREFIX} - the prefix or the ` +
+      `no declared bucket starts with ${bucketPrefix} - the prefix or the ` +
         `attributes key changed, and the contract below checks nothing`,
     ).toBeGreaterThan(0)
 
@@ -704,7 +737,7 @@ test.describe("Storage and database", () => {
     const live = new Set(
       awsJson<string[]>(
         `s3api list-buckets --query 'Buckets[?starts_with(Name, ` +
-          `\`${BUCKET_PREFIX}\`)].Name'`,
+          `\`${bucketPrefix}\`)].Name'`,
       ),
     )
     const missing = declared.filter(
@@ -715,11 +748,25 @@ test.describe("Storage and database", () => {
     )
 
     // Each per-user bucket must carry its OWN user's id, or two users share one.
+    // The prefix is deployment data, so it is matched literally.
+    const literalPrefix = bucketPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     for (const [id, name] of perUserRows) {
       expect(name, `user ${id}'s bucket naming contract`).toMatch(
-        new RegExp(`^${BUCKET_PREFIX}${id}-[0-9a-f]{10}$`),
+        new RegExp(`^${literalPrefix}${id}-[0-9a-f]{10}$`),
       )
     }
+
+    // BT-1008: a current premium account without its own bucket would store
+    // its data in the shared default one
+    expect(
+      runSql(
+        "SELECT u.id FROM users u JOIN subscription_users su ON su.user_id = u.id " +
+          "WHERE u.active = 1 AND su.plan_id = 2 AND su.expiration > NOW() AND " +
+          "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.attributes, " +
+          `'$.remote_bucket_name')), '') NOT LIKE CONCAT('${bucketPrefix}', u.id, '-%')`,
+      ),
+      "current premium users whose bucket is not their own per-user bucket",
+    ).toBe("")
   })
 })
 
@@ -1086,9 +1133,13 @@ test.describe("HTTP contract", () => {
       const res = await request.get(`${base}${path}`)
       expect(res.status(), `GET ${path}`).toBe(200)
     }
-    expect(
-      (await request.get(`${base}/api/public/dataview?limit=5`)).status(),
-    ).toBe(200)
+    const listing = await request.get(`${base}/api/public/dataview?limit=5`)
+    expect(listing.status()).toBe(200)
+    const { items, total } = await listing.json()
+    expect(total, "published records in the public listing").toBeGreaterThan(0)
+    expect(items, "records in the listing body").toHaveLength(
+      Math.min(5, total),
+    )
 
     // A token the backend never issued must not buy access.
     const guarded = await request.get(`${base}/api/dataview?limit=5`, {
@@ -1137,6 +1188,15 @@ test.describe("HTTP contract", () => {
       daysLeft,
       `${host} certificate expires in ${Math.round(daysLeft)} days (${notAfter})`,
     ).toBeGreaterThan(14)
+
+    const verify = execSync(
+      `echo | openssl s_client -servername ${host} -connect ${host}:443 ` +
+        "-verify_return_error 2>&1",
+      { timeout: 40_000, shell: "/bin/bash" },
+    ).toString()
+    expect(verify, `${host} certificate chain`).toContain(
+      "Verify return code: 0 (ok)",
+    )
   })
 
   test("HEALTH-25 - registration reaches the free tier and refuses a duplicate", async ({
@@ -1157,6 +1217,8 @@ test.describe("HTTP contract", () => {
       )
     const before = countRows()
     expect(before, `${email} should have exactly one active row`).toBe(1)
+    // Without the identity-provider user, the POST below would be a real sign-up.
+    await (await apiLogin(email, FREE_USER.password)).api.dispose()
 
     // 400 is the whole point: the public tier has no /api/register router and
     // would answer 405, so a refusal that names the duplicate proves the ALB
@@ -1259,12 +1321,40 @@ test.describe("HTTP contract", () => {
       `anonymous reproduce of private ${wsId}/${uid}: ${await res.text()}`,
     ).toBe(404)
   })
+
+  test("HEALTH-32 - the login page renders with no console error", async ({
+    page,
+  }) => {
+    skipUnlessDeployed("BT-1101")
+    const errors: string[] = []
+    // A signed-out visitor's session probe answers 401 by design.
+    page.on("response", (res) => {
+      if (res.status() >= 400 && res.status() !== 401)
+        errors.push(`${res.status()} ${new URL(res.url()).pathname}`)
+    })
+    page.on("console", (msg) => {
+      if (
+        msg.type() === "error" &&
+        !msg.text().startsWith("Failed to load resource")
+      )
+        errors.push(msg.text())
+    })
+    page.on("pageerror", (err) => errors.push(err.message))
+
+    await page.goto("/login")
+    await expect(page.locator('[data-testid="email"]')).toBeVisible({
+      timeout: 30_000,
+    })
+    await expect(page.locator('[data-testid="button-submit"]')).toBeVisible()
+    await page.waitForLoadState("networkidle")
+    expect(errors, "console errors on /login").toEqual([])
+  })
 })
 
 test.describe("Data integrity", () => {
   test.beforeEach(() => {
     skipUnlessDeployed(
-      "2008 / 2009 / 2010 / 2012 / 2018 / 2023 / 2024 / 116 / 117 / 535",
+      "2008 / 2009 / 2010 / 2012 / 2018 / 2023 / 2024 / 116 / 117 / 535 / 616",
     )
     const reason = sqlSkipReason()
     expect(reason, "the integrity rows need the deployed RDS over SSM").toBe("")
@@ -1411,5 +1501,165 @@ test.describe("Data integrity", () => {
         `ON fa.user_id = u.id WHERE u.email = '${email}'`,
     )
     expect(instance, "assignment names no instance").toMatch(/^i-[0-9a-f]+$/)
+  })
+
+  test("HEALTH-31 - no premium target group, alarm or assignment is left behind", async () => {
+    // Up to three SSM round trips of SQL, each 20-40s on a deployed run.
+    test.setTimeout(360_000)
+    const emails = [
+      ...new Set(
+        Object.entries(process.env)
+          .filter(([key, value]) => /^TEST_\w*EMAIL/.test(key) && value)
+          .map(([, value]) => `'${sqlLiteral(value!)}'`),
+      ),
+    ]
+    const testIds = new Set(
+      runSql(`SELECT id FROM users WHERE email IN (${emails.join(",")})`)
+        .split("\n")
+        .filter(Boolean),
+    )
+    expect(
+      testIds.size,
+      "no configured test account has a user row",
+    ).toBeGreaterThan(0)
+    // Premium TG names carry no env prefix and both envs share the account.
+    const vpc = awsJson<string>(
+      `elbv2 describe-load-balancers --names ${ENV}-optinist-lb ` +
+        `--query "LoadBalancers[0].VpcId"`,
+    )
+
+    const leftovers = (): string[] => {
+      const tgs = awsJson<string[]>(
+        "elbv2 describe-target-groups --query " +
+          `"TargetGroups[?starts_with(TargetGroupName,'premium-') && VpcId=='${vpc}'].TargetGroupName"`,
+      )
+      const alarms = awsJson<string[]>(
+        `cloudwatch describe-alarms --alarm-name-prefix ${ENV}-premium- ` +
+          `--query "MetricAlarms[].AlarmName"`,
+      )
+      // The 2h premium idle logout plus monitor cycles bounds a test account's hold.
+      const rows = runSql(
+        "SELECT a.user_id, COALESCE(u.active, 0), " +
+          "a.active_workflow_count = 0 AND a.last_activity < NOW() - INTERVAL 150 MINUTE " +
+          "FROM premium_user_assignments a LEFT JOIN users u ON u.id = a.user_id " +
+          "WHERE a.user_id IS NOT NULL",
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.split("\t"))
+      const owners = new Set(rows.filter((r) => r[1] === "1").map((r) => r[0]))
+      const found: string[] = []
+      for (const [id, active, stale] of rows) {
+        if (active !== "1") found.push(`assignment of inactive user ${id}`)
+        else if (testIds.has(id) && stale === "1")
+          found.push(`idle assignment of test account ${id}`)
+      }
+      for (const tg of tgs) {
+        const id = tg.match(/^premium-(\d+)-tg$/)?.[1]
+        if (id && !owners.has(id)) found.push(`target group ${tg}`)
+      }
+      const alarmName = new RegExp(`^${ENV}-premium-(\\d+)-tg-unhealthy-hosts$`)
+      for (const alarm of alarms) {
+        const id = alarm.match(alarmName)?.[1]
+        if (id && !owners.has(id)) found.push(`alarm ${alarm}`)
+      }
+      return found
+    }
+
+    // Creation makes the TG before the row, and release drops the row first.
+    await expect
+      .poll(leftovers, {
+        message: "premium resources with no active assignment",
+        timeout: 150_000,
+        intervals: [30_000],
+      })
+      .toEqual([])
+  })
+
+  test("HEALTH-33 - no premium task runs unowned beyond the one warm spare", async () => {
+    skipUnlessDeployed("BT-1109")
+    test.setTimeout(1_080_000)
+
+    const unowned = (): string[] => {
+      const arns = awsJson<string[]>(
+        `ecs list-tasks --cluster ${CLUSTER} --service-name ${SERVICES[1]} ` +
+          `--query 'taskArns[]'`,
+      )
+      if (arns.length === 0) return []
+      const hosts = awsJson<string[]>(
+        `ecs describe-tasks --cluster ${CLUSTER} --tasks ${arns.join(" ")} ` +
+          `--query 'tasks[].containerInstanceArn'`,
+      )
+      const instances = awsJson<string[]>(
+        `ecs describe-container-instances --cluster ${CLUSTER} ` +
+          `--container-instances ${hosts.join(" ")} ` +
+          `--query 'containerInstances[].ec2InstanceId'`,
+      )
+      const owned = new Set(
+        runSql(
+          "SELECT DISTINCT instance_id FROM premium_user_assignments " +
+            "WHERE user_id IS NOT NULL AND is_standby = 0",
+        )
+          .split("\n")
+          .filter(Boolean),
+      )
+      return instances.filter((id) => !owned.has(id))
+    }
+
+    // The manager keeps one idle instance warm and stops the rest on its 15-minute cycle.
+    await expect
+      .poll(() => unowned().length, {
+        message: "premium tasks on an instance that no user holds",
+        timeout: 1_020_000,
+        intervals: [60_000],
+      })
+      .toBeLessThanOrEqual(1)
+  })
+
+  test("HEALTH-34 - the idle sweep runs and no premium assignment outlives it", async () => {
+    skipUnlessDeployed("BT-613")
+
+    expect(
+      cloudwatchHas(
+        `/aws/lambda/${ENV}-common-user-manager`,
+        "inactive premium users",
+        Date.now() - 30 * 60_000,
+      ),
+      "the 10-minute sweep logged no premium idle check in 30 minutes",
+    ).toBe(true)
+
+    // The sweep logs a premium user out at 2h idle; 150 minutes allows its cycles.
+    expect(
+      runSql(
+        "SELECT user_id FROM premium_user_assignments " +
+          "WHERE status = 'active' AND is_standby = 0 " +
+          "AND last_activity < NOW() - INTERVAL 150 MINUTE",
+      )
+        .split("\n")
+        .filter(Boolean),
+      "premium assignments idle past the 2h auto-release",
+    ).toEqual([])
+  })
+
+  test("HEALTH-35 - every account deletion completed and left its user inactive", async () => {
+    skipUnlessDeployed("BT-925")
+
+    const records = runSql(
+      "SELECT d.user_id, d.step, d.status, COALESCE(u.active, 0), " +
+        "d.completed_at IS NOT NULL, d.started_at < NOW() - INTERVAL 1 HOUR " +
+        "FROM user_deletion_records d LEFT JOIN users u ON u.id = d.user_id",
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split("\t"))
+    expect(records.length, "no deletion record to vet").toBeGreaterThan(0)
+
+    const broken = records.filter(([, , status, active, done, old]) =>
+      status === "completed" ? active !== "0" || done !== "1" : old === "1",
+    )
+    expect(
+      broken.map(([id, step, status]) => `user ${id}: ${step} / ${status}`),
+      "deletions that did not complete, or left the user active",
+    ).toEqual([])
   })
 })

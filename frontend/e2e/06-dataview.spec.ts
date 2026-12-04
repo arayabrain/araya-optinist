@@ -21,6 +21,7 @@ import {
   publicRow,
   openWorkspace,
   apiUrl,
+  routeGate,
   RUN_TEST_TIMEOUT_MS,
   DATA_WS,
 } from "./helpers"
@@ -149,6 +150,7 @@ test.describe("Private Dataview @slow", () => {
       "Outputs",
       "Details",
       "Timestamp",
+      "Publish",
     ]) {
       await expect(headers.filter({ hasText: name }).first()).toBeVisible()
     }
@@ -263,18 +265,45 @@ test.describe("Private Dataview @slow", () => {
       page.locator('.MuiDataGrid-cell[data-field="name"]').allTextContents()
     const header = page.locator('.MuiDataGrid-columnHeader[data-field="name"]')
 
-    await header.click()
+    // The grid virtualizes: the order is asserted on the sorted response, and
+    // the rendered rows have to be its first names
+    const sortBy = async (direction: string) => {
+      const refetch = page.waitForResponse((r) => {
+        const sort = new URL(r.url()).searchParams.getAll("sort")
+        return (
+          r.ok() &&
+          r.url().includes("/api/dataview") &&
+          sort[0] === "name" &&
+          sort[1]?.toLowerCase() === direction
+        )
+      })
+      await header.click()
+      const body = (await (await refetch).json()) as {
+        items: { name: string }[]
+      }
+      const served = body.items.map((item) => item.name)
+      await expect(async () => {
+        const rendered = await names()
+        expect(rendered.length).toBeGreaterThan(0)
+        expect(rendered).toEqual(served.slice(0, rendered.length))
+      }).toPass({ timeout: 15_000 })
+      return served
+    }
+
     // localeCompare, not the default sort: MySQL orders name under a
     // case-insensitive collation, so lowercase names are not sorted last
-    const ascending = [...(await names())].sort((a, b) => a.localeCompare(b))
-    await expect(async () => {
-      expect(await names()).toEqual(ascending)
-    }).toPass({ timeout: 15_000 })
+    const ascending = await sortBy("asc")
+    expect(ascending).toEqual([...ascending].sort((a, b) => a.localeCompare(b)))
+    // Row 712's indicator, on top of the order above
+    await expect(header).toHaveAttribute("aria-sort", "ascending")
+    await expect(header.getByTestId("ArrowUpwardIcon")).toBeVisible()
 
-    await header.click()
-    await expect(async () => {
-      expect(await names()).toEqual([...ascending].reverse())
-    }).toPass({ timeout: 15_000 })
+    const descending = await sortBy("desc")
+    expect(descending).toEqual(
+      [...descending].sort((a, b) => b.localeCompare(a)),
+    )
+    await expect(header).toHaveAttribute("aria-sort", "descending")
+    await expect(header.getByTestId("ArrowDownwardIcon")).toBeVisible()
   })
 
   test("DV-05 - Change page size", async ({ page }) => {
@@ -301,6 +330,12 @@ test.describe("Private Dataview @slow", () => {
       await expect(limitSelect).toHaveValue(limit)
       expect(body.limit).toBe(Number(limit))
       expect(body.items.length).toBe(Math.min(Number(limit), body.total))
+      // The grid holds what the response carried: its row count is the header
+      // row plus the items
+      await expect(page.locator('[role="grid"]')).toHaveAttribute(
+        "aria-rowcount",
+        String(body.items.length + 1),
+      )
     }
     await expect(page.locator('[role="grid"] [role="row"]').nth(1)).toBeVisible(
       { timeout: 15_000 },
@@ -348,21 +383,67 @@ test.describe("Private Dataview @slow", () => {
     // Any dialog on the page satisfies [role=dialog]; the title is what makes
     // this the outputs dialog rather than a confirm or an attribute popup
     await expect(dialog.getByText("Workflow Outputs")).toBeVisible()
+
+    // Row 715: one collapsible header per node, its outputs listed under it
+    const sections = dialog
+      .getByRole("button")
+      .filter({ hasText: /\d+ \/ \d+ public$/ })
+    const roiSection = sections.filter({ hasText: /^suite2p_roi/ })
+    await expect(roiSection).toHaveCount(1, { timeout: 60_000 })
+    const nodeNames = await sections
+      .locator(".MuiListItemText-primary")
+      .allTextContents()
+    expect(nodeNames).toEqual(expect.arrayContaining(["suite2p_roi", "eta"]))
+
+    const roiOutputs = Number(
+      (await roiSection.textContent())?.match(/\/ (\d+) public$/)?.[1],
+    )
+    expect(roiOutputs, "suite2p_roi lists its outputs").toBeGreaterThan(0)
+    const outputSwitches = dialog.getByRole("checkbox", { name: /^Publish / })
+    const allOutputs = await outputSwitches.count()
+    await roiSection.click()
+    await expect(outputSwitches).toHaveCount(allOutputs - roiOutputs)
   })
 
   test("DV-08 - Details dialog opens and closes", async ({ page }) => {
-    await page
+    const detailsButton = page
       .locator(
         '.MuiDataGrid-cell[data-field="details"] button, .MuiDataGrid-cell[data-field="details"] svg',
       )
       .first()
-      .click()
+    await detailsButton.click()
     const dialog = page.locator('[role="dialog"]')
     await expect(dialog).toBeVisible({ timeout: 10_000 })
     await expect(dialog.getByText("Workflow Details")).toBeVisible()
 
+    // Row 716: the node table, one row per algorithm node of the workflow
+    const nodeTable = dialog.getByRole("table", { name: "nodes details" })
+    await expect(nodeTable).toBeVisible({ timeout: 60_000 })
+    for (const column of ["Function", "Node ID", "Params"]) {
+      await expect(
+        nodeTable.getByRole("columnheader", { name: column }),
+      ).toBeVisible()
+    }
+    for (const fn of ["suite2p_roi", "eta"]) {
+      await expect(
+        nodeTable.getByRole("row").filter({
+          has: page.getByRole("cell", { name: fn, exact: true }),
+        }),
+      ).toHaveCount(1)
+    }
+
     // The row's second half closes it by its own button, not by Escape
     await dialog.getByRole("button", { name: "Close" }).click()
+    await expect(dialog).toBeHidden({ timeout: 5_000 })
+    await expect(page.locator('[role="grid"]')).toBeVisible()
+
+    // And by a click outside the dialog, on the backdrop
+    await detailsButton.click()
+    // The dialog's loading overlay is position: fixed and swallows outside clicks
+    await expect(nodeTable).toBeVisible({ timeout: 60_000 })
+    await page
+      .locator(".MuiDialog-container")
+      .click({ position: { x: 5, y: 5 } })
     await expect(dialog).toBeHidden({ timeout: 5_000 })
     await expect(page.locator('[role="grid"]')).toBeVisible()
   })
@@ -801,5 +882,116 @@ test.describe("Public Dataview", () => {
       headers: { Authorization: "Bearer invalid-token" },
     })
     expect([401, 403]).toContain(priv.status())
+  })
+
+  const openFirstPublicDetails = async (page: Page) => {
+    await page.goto("/public")
+    const row = page.locator(".MuiDataGrid-row").first()
+    await expect(row).toBeVisible({ timeout: 30_000 })
+    await row
+      .locator('[data-field="details"] [data-testid="InsightsIcon"]')
+      .click()
+    const dialog = page.locator('[role="dialog"]')
+    await expect(dialog.getByText("Workflow Details")).toBeVisible({
+      timeout: 15_000,
+    })
+    return dialog
+  }
+
+  const skipWithoutPublicRecord = async (page: Page) => {
+    const listed = await page.request.get(
+      `${apiUrl()}/api/public/dataview?limit=1&offset=0`,
+    )
+    expect(listed.status()).toBe(200)
+    const body = await listed.json()
+    test.skip(
+      (Array.isArray(body) ? body : (body.items ?? [])).length === 0,
+      "no public record on this target",
+    )
+  }
+
+  test("DV-21 - Public details: loading, sync error, Retry recovers", async ({
+    page,
+  }) => {
+    await skipWithoutPublicRecord(page)
+    test.setTimeout(3 * 60_000)
+
+    // The first read is held and answers the backend's own data_error; the
+    // read after Retry goes to the real backend
+    const gate = routeGate()
+    let reads = 0
+    await page.route(
+      "**/api/public/dataview/workflow/reproduce/**",
+      async (route) => {
+        reads += 1
+        if (reads > 1) return route.continue()
+        await gate.held
+        return route.fulfill({
+          status: 503,
+          json: {
+            status: "data_error",
+            message: "Experiment data is unavailable",
+          },
+        })
+      },
+    )
+
+    const dialog = await openFirstPublicDetails(page)
+    await expect(
+      dialog.locator(
+        ".MuiDialogContent-root > .MuiBox-root > .MuiBox-root > span",
+      ),
+    ).toBeVisible()
+
+    gate.release()
+    await expect(
+      dialog.locator('[data-testid="ErrorOutlineIcon"]').first(),
+    ).toBeVisible({ timeout: 15_000 })
+    await expect(
+      dialog.getByText("Experiment data is unavailable"),
+    ).toBeVisible()
+    await dialog.getByRole("button", { name: "Retry" }).click()
+
+    await expect(
+      dialog.getByRole("table", { name: "nodes details" }),
+    ).toBeVisible({ timeout: 90_000 })
+    await expect(dialog.getByRole("button", { name: "Retry" })).toHaveCount(0)
+    expect(reads).toBe(2)
+  })
+
+  test("DV-22 - Public details: a pending_sync answer shows the auto-retry notice, then the retry loads the details", async ({
+    page,
+  }) => {
+    await skipWithoutPublicRecord(page)
+
+    let reads = 0
+    await page.route(
+      "**/api/public/dataview/workflow/reproduce/**",
+      (route) => {
+        reads += 1
+        if (reads > 1) return route.continue()
+        return route.fulfill({
+          status: 202,
+          json: {
+            status: "pending_sync",
+            message: "Publishing in progress, check back in a few minutes.",
+            retry_after: 300,
+          },
+        })
+      },
+    )
+
+    const dialog = await openFirstPublicDetails(page)
+    await expect(
+      dialog.locator('[data-testid="HourglassEmptyIcon"]'),
+    ).toBeVisible({ timeout: 15_000 })
+    await expect(dialog.getByText("Publishing in progress")).toBeVisible()
+    await expect(dialog.getByText("This page will auto-retry.")).toBeVisible()
+
+    // No click from here on: the dialog asks again by itself after its 10 s interval
+    await expect(
+      dialog.getByRole("table", { name: "nodes details" }),
+    ).toBeVisible({ timeout: 90_000 })
+    expect(reads).toBeGreaterThanOrEqual(2)
   })
 })

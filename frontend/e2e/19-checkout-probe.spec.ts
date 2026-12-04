@@ -1,10 +1,13 @@
-import { test, expect, APIRequestContext } from "@playwright/test"
+import { test, expect, APIRequestContext, Frame } from "@playwright/test"
 
 import {
   FREE_USER,
   apiLogin,
+  firebaseAdminSkipReason,
+  forceEmailVerified,
   freeStorageState,
   isLocalBaseUrl,
+  login,
   runSql,
   skipWithoutCreds,
   sqlLiteral,
@@ -168,22 +171,39 @@ test.describe("Real Stripe checkout hand-off", () => {
     }
 
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 })
+    // Stripe renders the form in an iframe whose name changes on each load.
+    let form: Frame | undefined
+    await expect
+      .poll(
+        async () => {
+          for (const frame of page.frames()) {
+            if (await frame.locator("#payment-numberInput").count()) {
+              form = frame
+              return true
+            }
+          }
+          return false
+        },
+        { message: "a frame that holds the card form", timeout: 30_000 },
+      )
+      .toBe(true)
 
-    // No email field: the session names an existing customer, so Stripe already
-    // has it. Card and billing address are collected because the session asks
-    // for them.
     for (const field of [
-      "#cardNumber",
-      "#cardExpiry",
-      "#cardCvc",
-      "#billingName",
-      "#billingPostalCode",
+      "#linkAuthentication-emailInput",
+      "#payment-numberInput",
+      "#payment-expiryInput",
+      "#payment-cvcInput",
+      "#billingAddress-nameInput",
+      "#billingAddress-postalCodeInput",
     ]) {
       await expect(
-        page.locator(field),
+        form!.locator(field),
         `hosted form field ${field}`,
       ).toBeVisible({ timeout: 30_000 })
     }
+    const pay = form!.locator('[data-testid="payment-form-submit-button"]')
+    await expect(pay, "the Pay button").toBeVisible()
+    await expect(pay, "the Pay button").toBeEnabled()
 
     // These numbers are ours, not Stripe's chrome: the price the plan names, the
     // JP tax rate the session configures, and their sum. This is the display
@@ -253,7 +273,9 @@ test.describe("Real Stripe checkout hand-off", () => {
     const context = await browser.newContext()
     const page = await context.newPage()
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 })
-    await expect(page.locator("#cardNumber")).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator("body")).toContainText("Subtotal", {
+      timeout: 30_000,
+    })
     await context.close()
 
     await expectStillUnbought(before)
@@ -264,14 +286,59 @@ test.describe("Real Stripe checkout hand-off", () => {
       before.purchases,
     )
   })
+
+  test("CHECKOUT-05 - a new account's Upgrade click lands on Stripe Checkout", async ({
+    page,
+  }) => {
+    skipUnlessOptedIn("BT-901")
+    const firebase = firebaseAdminSkipReason()
+    test.skip(!!firebase, `row BT-901: ${firebase}`)
+    test.setTimeout(300_000)
+
+    const email = `e2e_upgrade_${Date.now()}@test.com`
+    await page.goto("/register")
+    await page.locator('input[name="name"]').fill("E2E Upgrade Me")
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(FREE_USER.password)
+    await page.locator('input[name="confirmPassword"]').fill(FREE_USER.password)
+    await page.locator("#agree-to-terms").check()
+    await page.locator('button:has-text("Sign Up")').click()
+    await expect(
+      page.locator("text=Registration Almost Complete!"),
+    ).toBeVisible({ timeout: 30_000 })
+    forceEmailVerified(email)
+
+    try {
+      await login(page, email, FREE_USER.password, false)
+      await page.goto("/subscription")
+      await page
+        .getByRole("button", { name: /^(Upgrade|Start \d+-day free trial)$/ })
+        .first()
+        .click()
+      await expect(page).toHaveURL(/^https:\/\/checkout\.stripe\.com\//, {
+        timeout: 60_000,
+      })
+      await expect(page.getByText("Subtotal").first()).toBeVisible({
+        timeout: 60_000,
+      })
+    } finally {
+      const { api, headers } = await apiLogin(email, FREE_USER.password)
+      try {
+        const deleted = await api.delete("/users/me", { headers })
+        expect(deleted.ok(), `DELETE /users/me ${deleted.status()}`).toBe(true)
+      } finally {
+        await api.dispose()
+      }
+    }
+  })
 })
 
 // A test-card purchase is NOT automatable here, and the probe that settled it
 // is worth recording: filling the card and clicking Subscribe fires
 // api.hcaptcha.com/getcaptcha, so Stripe gates its hosted checkout behind a
 // CAPTCHA. Every field validates and the button is enabled - the flow simply
-// stops there. Rows BT-904 / BT-905 / 231 / 293 stay manual for that reason,
-// not for want of a fixture.
+// stops there. Rows BT-904 / 231 / 293 stay manual for that reason, not for
+// want of a fixture. SUB-24 checks BT-905's success page with a mocked answer.
 //
 // Also learned from the hosted page, and asserted in CHECKOUT-02: the dev
 // Premium price carries a 30-day free trial, so a completed purchase here would

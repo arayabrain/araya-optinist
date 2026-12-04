@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
 
 from studio.app.common.core.experiment.experiment import ExptConfig, ExptFunction
 from studio.app.common.core.experiment.experiment_reader import ExptConfigReader
@@ -325,6 +326,33 @@ def test_copy_data_copies_a_saved_experiment(copy_source):
     assert os.path.isdir(copied)
     assert ExptConfigReader.read(workspace_id, COPY_ID).name == "copy"
     assert os.path.exists(source)
+
+
+@pytest.mark.parametrize("new_id", ["49659708", "01234567"])
+def test_a_copy_with_a_digits_only_id_keeps_its_id_a_string(copy_source, new_id):
+    copied = f"{DIRPATH.OUTPUT_DIR}/{workspace_id}/{new_id}"
+    shutil.rmtree(copied, ignore_errors=True)
+    try:
+        writer = ExptDataWriter("bucket", workspace_id, COPY_SOURCE_ID)
+        assert asyncio.run(writer.copy_data(new_id, "copy"))
+
+        with open(f"{copied}/{DIRPATH.EXPERIMENT_YML}") as f:
+            assert yaml.safe_load(f)["unique_id"] == new_id
+        assert ExptConfigReader.read(workspace_id, new_id).unique_id == new_id
+    finally:
+        shutil.rmtree(copied, ignore_errors=True)
+
+
+def test_read_takes_a_numeric_yaml_id_from_the_directory_name(copy_source):
+    path = ExptConfigReader.get_config_yaml_path(workspace_id, COPY_SOURCE_ID)
+    with open(path) as f:
+        content = f.read()
+    with open(path, "w") as f:
+        f.write(content.replace(f"unique_id: {COPY_SOURCE_ID}", "unique_id: 49659708"))
+
+    assert ExptConfigReader.read(workspace_id, COPY_SOURCE_ID).unique_id == (
+        COPY_SOURCE_ID
+    )
 
 
 @pytest.mark.parametrize(

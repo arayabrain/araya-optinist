@@ -466,8 +466,8 @@ class ExptDataWriter:
             shutil.copytree(output_dir, staging_dir, dirs_exist_ok=True)
 
             # Update experiment configuration and unique IDs
-            if not self.__copy_data_update_experiment_config_name(
-                self.workspace_id, staging_name, new_name
+            if not self.__copy_data_update_experiment_config(
+                self.workspace_id, staging_name, new_unique_id, new_name
             ):
                 logger.error("Failed to update experiment.yml after copying.")
                 return False
@@ -668,14 +668,14 @@ class ExptDataWriter:
         else:
             return obj
 
-    def __copy_data_update_experiment_config_name(
-        self, workspace_id: str, unique_id: str, new_name: str
+    def __copy_data_update_experiment_config(
+        self, workspace_id: str, unique_id: str, new_unique_id: str, new_name: str
     ) -> bool:
         logger = AppLogger.get_logger()
 
         try:
-            # Overwrite experiment config
-            update_params = {"name": new_name}
+            # The id goes through the yaml dumper, which quotes a digits-only one
+            update_params = {"name": new_name, "unique_id": new_unique_id}
             ExptConfigWriter(workspace_id, unique_id).overwrite(update_params)
 
             logger.info(f"Updated experiment.yml: {workspace_id}/{unique_id}")
