@@ -2,7 +2,7 @@
 # Development Environment Scheduled Start/Stop
 # ===============================================
 # Saves ~46% on compute costs by running dev resources
-# only during business hours (08:00-22:00 JST, Mon-Fri).
+# only during business hours (08:00-22:00 JST, Mon, Tue, Thu).
 #
 # Resources managed:
 #   - Free tier ASG (scale 0 <-> 1)
@@ -19,7 +19,7 @@
 #     --name /<env>/optinist/schedule-override \
 #     --value on --type String --overwrite
 #
-# Manual start (after-hours / weekends):
+# Manual start (after-hours / off days):
 #   aws lambda invoke --function-name <env>-dev-scheduler \
 #     --payload '{"action":"start"}' /dev/stdout
 #
@@ -129,7 +129,7 @@ resource "aws_lambda_function" "dev_scheduler" {
       # - premium_manager/cleanup: wait before monitoring instances
       # - free_manager_schedule: its first runs cannot reach the RDS proxy, and
       #   a database error now re-raises, so three of them would trip
-      #   free-manager-errors every weekday morning
+      #   free-manager-errors every running morning
       DELAYED_RULE_NAMES = jsonencode([
         aws_cloudwatch_event_rule.free_manager_schedule.name,
         aws_cloudwatch_event_rule.premium_manager_schedule.name,
@@ -372,13 +372,13 @@ resource "aws_iam_role_policy" "dev_scheduler_permissions" {
 # ===========================
 # EventBridge: Morning Start
 # ===========================
-# 08:00 JST Mon-Fri = 23:00 UTC Sun-Thu
+# 08:00 JST Mon,Tue,Thu = 23:00 UTC Sun,Mon,Wed
 resource "aws_cloudwatch_event_rule" "dev_schedule_start" {
   count = var.enable_dev_schedule ? 1 : 0
 
   name                = "${var.environment}-dev-schedule-start"
-  description         = "Start dev environment at 08:00 JST Mon-Fri"
-  schedule_expression = "cron(0 23 ? * SUN-THU *)"
+  description         = "Start dev environment at 08:00 JST Mon,Tue,Thu"
+  schedule_expression = "cron(0 23 ? * SUN,MON,WED *)"
   state               = "ENABLED"
 
   tags = {
@@ -412,13 +412,13 @@ resource "aws_lambda_permission" "allow_eventbridge_dev_start" {
 # ===========================
 # EventBridge: Evening Stop
 # ===========================
-# 22:00 JST Mon-Fri = 13:00 UTC Mon-Fri
+# 22:00 JST Mon,Tue,Thu = 13:00 UTC Mon,Tue,Thu
 resource "aws_cloudwatch_event_rule" "dev_schedule_stop" {
   count = var.enable_dev_schedule ? 1 : 0
 
   name                = "${var.environment}-dev-schedule-stop"
-  description         = "Stop dev environment at 22:00 JST Mon-Fri"
-  schedule_expression = "cron(0 13 ? * MON-FRI *)"
+  description         = "Stop dev environment at 22:00 JST Mon,Tue,Thu"
+  schedule_expression = "cron(0 13 ? * MON,TUE,THU *)"
   state               = "ENABLED"
 
   tags = {
@@ -453,15 +453,15 @@ resource "aws_lambda_permission" "allow_eventbridge_dev_stop" {
 # ===========================
 # EventBridge: Verify Start
 # ===========================
-# 08:15 JST Mon-Fri = 23:15 UTC Sun-Thu
+# 08:15 JST Mon,Tue,Thu = 23:15 UTC Sun,Mon,Wed
 # Re-invokes start 15 min after the scheduled start to catch timeouts/crashes.
 # All start operations are idempotent, so re-running is safe.
 resource "aws_cloudwatch_event_rule" "dev_schedule_verify_start" {
   count = var.enable_dev_schedule ? 1 : 0
 
   name                = "${var.environment}-dev-schedule-verify-start"
-  description         = "Verify dev environment start completed at 08:15 JST Mon-Fri"
-  schedule_expression = "cron(15 23 ? * SUN-THU *)"
+  description         = "Verify dev environment start completed at 08:15 JST Mon,Tue,Thu"
+  schedule_expression = "cron(15 23 ? * SUN,MON,WED *)"
   state               = "ENABLED"
 
   tags = {
@@ -495,15 +495,15 @@ resource "aws_lambda_permission" "allow_eventbridge_dev_verify_start" {
 # ===========================
 # EventBridge: Verify Stop
 # ===========================
-# 22:15 JST Mon-Fri = 13:15 UTC Mon-Fri
+# 22:15 JST Mon,Tue,Thu = 13:15 UTC Mon,Tue,Thu
 # Re-invokes stop 15 min after the scheduled stop to catch timeouts/crashes.
 # All stop operations are idempotent, so re-running is safe.
 resource "aws_cloudwatch_event_rule" "dev_schedule_verify_stop" {
   count = var.enable_dev_schedule ? 1 : 0
 
   name                = "${var.environment}-dev-schedule-verify-stop"
-  description         = "Verify dev environment stop completed at 22:15 JST Mon-Fri"
-  schedule_expression = "cron(15 13 ? * MON-FRI *)"
+  description         = "Verify dev environment stop completed at 22:15 JST Mon,Tue,Thu"
+  schedule_expression = "cron(15 13 ? * MON,TUE,THU *)"
   state               = "ENABLED"
 
   tags = {
@@ -551,8 +551,8 @@ output "dev_schedule_override_param" {
 output "dev_schedule_info" {
   description = "Dev schedule configuration"
   value = var.enable_dev_schedule ? {
-    start_time     = "08:00 JST (23:00 UTC) Mon-Fri"
-    stop_time      = "22:00 JST (13:00 UTC) Mon-Fri"
+    start_time     = "08:00 JST (23:00 UTC) Mon,Tue,Thu"
+    stop_time      = "22:00 JST (13:00 UTC) Mon,Tue,Thu"
     stop_mode      = var.dev_schedule_stop_mode
     weekends       = "Stopped (Fri 22:00 -> Mon 08:00 JST)"
     override       = "aws ssm put-parameter --name /${var.environment}/optinist/schedule-override --value on --type String --overwrite"

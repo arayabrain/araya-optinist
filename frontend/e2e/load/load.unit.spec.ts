@@ -1703,11 +1703,15 @@ test.describe("load lane: safety gates", () => {
     expect(fitsBefore(end, before(300), roomNeeded(p, true))).toBe(false)
   })
 
-  test("development runs 23:00 -> 13:00 UTC on weekdays", () => {
+  test("development runs 23:00 -> 13:00 UTC on Mon, Tue and Thu JST", () => {
     expect(devIsUp(new Date("2026-11-09T01:00:00Z"))).toBe(true)
     expect(devIsUp(new Date("2026-11-09T13:30:00Z"))).toBe(false)
     expect(devIsUp(new Date("2026-11-08T23:30:00Z"))).toBe(true)
     expect(devIsUp(new Date("2026-11-07T10:00:00Z"))).toBe(false)
+    expect(devIsUp(new Date("2026-11-10T23:30:00Z"))).toBe(false)
+    expect(devIsUp(new Date("2026-11-11T01:00:00Z"))).toBe(false)
+    expect(devIsUp(new Date("2026-11-11T23:30:00Z"))).toBe(true)
+    expect(devIsUp(new Date("2026-11-13T01:00:00Z"))).toBe(false)
   })
 
   test("a stalled service holds up only its own probe", async () => {
