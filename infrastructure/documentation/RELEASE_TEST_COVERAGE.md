@@ -3,7 +3,7 @@
 ## Executive Summary
 
 - **Maps every row** of the `Araya-OptiNiSt Release Test Cases Template` sheets (`BT-1xx` .. `BT-11xx`) to the automated test that covers it, so a release tester only hand-verifies the rows marked manual
-- **144 of 145 rows automated** - a green run checks off exactly the non-manual rows, provided the opt-in lanes its citations name were run
+- **145 of 146 rows automated** - a green run checks off exactly the non-manual rows, provided the opt-in lanes its citations name were run
 - **Mostly Playwright** - these sheets are the browser-testable release checklist, so nearly every entry is an e2e ID from `frontend/e2e/`; a few premium rows are covered by jest instead
 - **Release sheets only** - the `Araya-Optinist System Test Cases Template` sheets are a separate, much larger scheme mapped in `infrastructure/documentation/SYSTEM_TEST_COVERAGE.md`
 - **The two schemes do not correspond by trailing digits** - `BT-604` is "Premium profile display", not the System sheet's `6204` concurrency race
@@ -109,19 +109,19 @@ than adjusting a total by hand.
 | 03 Workflow Execution        | 16      | 16        | 0      |
 | 04 Visualize                 | 7       | 7         | 0      |
 | 05 Record Management         | 9       | 9         | 0      |
-| 06 Premium Features          | 15      | 15        | 0      |
+| 06 Premium Features          | 16      | 16        | 0      |
 | 07 Dataview                  | 21      | 21        | 0      |
 | 08 Subscription              | 11      | 11        | 0      |
 | 09 Subscription Registration | 25      | 24        | 1      |
 | 10 Storage                   | 16      | 16        | 0      |
 | 11 AWS Monitoring            | 11      | 11        | 0      |
-| **Total**                    | **145** | **144**   | **1**  |
+| **Total**                    | **146** | **145**   | **1**  |
 
-44 rows across all 19 sheets cite an `@slow` e2e test, 24 of them here: sheet 03's
+25 rows here cite an `@slow` e2e test: sheet 03's
 BT-304..306 (the tutorial runs, `WF-04`..`WF-06`), BT-509 (`REC-07`, the NWB
 download), BT-403 (`VIS-02`, the ROI overlay), BT-406 (`DV-12`), BT-407
 (`VIS-05`/`VIS-06`, Edit ROI) and the whole of
-sheet 07 except BT-707, BT-708, BT-718 and BT-719. All of them need `RUN_SLOW=1`,
+sheet 07 except BT-707, BT-718 and BT-719. All of them need `RUN_SLOW=1`,
 which only the weekly `e2e.yml` sets; dispatch it against a branch with `gh workflow run e2e.yml --ref <branch>`.
 The common cause is one real workflow run: the sample data ships input files and
 workflow YAML but no computed node outputs, and only success records reach the
@@ -173,7 +173,7 @@ registration validation cases.
 | BT-101    | Successful login             | AUTH-01 |
 | BT-102    | Invalid credentials          | AUTH-02 |
 | BT-103    | Empty fields validation      | AUTH-03 |
-| BT-104    | Unverified email login       | AUTH-04 |
+| BT-104    | Unverified email login       | AUTH-04 (development only: it registers an account) |
 | BT-105    | Successful logout            | AUTH-05 |
 | BT-106    | Session persistence          | AUTH-06 |
 | BT-107    | Logo navigation              | AUTH-07 |
@@ -296,17 +296,18 @@ snakemake execution, so the row's citation is `@slow` and checked off by
 
 ---
 
-## 06 Premium Features (BT-601..615)
+## 06 Premium Features (BT-601..616)
 
 | Sheet row                                   | Subject                                               | Test                                                                                                                                                                                                                                                           |
 | ------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BT-604                                      | Premium profile display                               | SUB-05                                                                                                                                                                                                                                                         |
 | BT-605                                      | Premium subscription page                             | SUB-04 (status + Downgrade offered); LC-12 (the downgrade dialog) |
 | BT-611                                      | Inactivity warning                                    | STO-11 (partial on production: route-mocked heartbeat); LC-14 (frontend lifecycle via fake clock; backend heartbeat/CloudWatch stays manual) |
-| BT-613                                      | Auto-release after 2h inactivity                      | HEALTH-34 (production: the idle sweep's log line, not the row, target group and alarm removal); LC-15 (frontend half); `TestCheckPremiumUserInactivity`; `TestCleanupStaleAssignments` |
-| BT-615                                      | Instance release on browser close                     | PREM-04 (**@prem**, `live`: also runs on production); `PremiumLifecycleIntegration.test.tsx`; `TestSoftReleaseUserAssignment`; `TestFinalizeExpiredPendingReleases`; PREM-02 (**@prem**, development only). LC-15 contributory only |
+| BT-613                                      | Auto-release after 2h inactivity                      | HEALTH-34 (production: the idle sweep's log line, not the row, target group and alarm removal); LC-15 (frontend half); `TestCheckPremiumUserInactivity`; `TestCleanupStaleAssignments`; HEALTH-31 (production: nothing left behind after the run) |
+| BT-615                                      | Instance release on browser close                     | PREM-04 (**@prem**, `live`: also runs on production); `PremiumLifecycleIntegration.test.tsx`; `TestSoftReleaseUserAssignment`; `TestFinalizeExpiredPendingReleases`; PREM-02 (**@prem**, development only); HEALTH-31 (production: nothing left behind after the run). LC-15 contributory only |
+| BT-616                                      | No premium resources left behind after the run        | HEALTH-31 (production: no premium target group, alarm or assignment is left behind); `TestFinalizeExpiredPendingReleases`; `TestCheckPremiumUserInactivity` |
 | BT-612                                      | Stay Active button                                    | STO-11 (partial on production: route-mocked heartbeat); LC-14 (dismiss + timer reset; DB heartbeat verification stays manual) |
-| BT-601/602                                  | assignment snackbars                                  | STO-02 (partial on production: route-mocked assignment; the real grant is PREM-07); `PremiumNotificationManager.test.tsx`; STO-09; PREM-01 (**@prem**, development only) |
+| BT-601/602                                  | assignment snackbars                                  | STO-02 (partial on production: route-mocked assignment; the real grant is PREM-07); `PremiumNotificationManager.test.tsx`; STO-09; PREM-01 (**@prem**, development only); BT-601 backend half: `test_premium_api_contract.py::test_contract_premium_assign_scaling_in_progress` |
 | Lifecycle chain (assign, release, reassign) | end-to-end premium routing lifecycle                  | LC-17 (fake-clock companion to `PremiumLifecycleIntegration`); PREM-02 (**@prem**: the real assign / release / reassign chain)                                                                                                                                                    |
 | BT-614                                      | Instance release on logout                            | STO-12 (partial on production: route-mocked: one release beacon leaves the page); `useLogout.test.ts`; LC-17; PREM-02 (**@prem**, development only: release line from CloudWatch) |
 | BT-607, 608, 609                            | premium workspace, sample import, run on the dedicated instance | PREM-07 (**@prem**, `live`: workspace, sample import, RUN ALL on the dedicated instance, also on production); WS-09 (BT-607, partial on production: route-mocked premium status) |
@@ -316,7 +317,7 @@ snakemake execution, so the row's citation is `@slow` and checked off by
 
 ### Notes
 
-**Decided rows: none.** All 15 rows of this sheet are `FULL`.
+**Decided rows: none.** All 16 rows of this sheet are `FULL`.
 
 **Numbering.** The `BT-6xx` rows above are the release
 sheet, a separate scheme from the System test sheet. The System sheet's
@@ -356,13 +357,7 @@ concurrency); `BT-6xx` does NOT line up by trailing digits (`BT-604` is
 
 ### Notes
 
-**Decided rows: 1 of 21.** Each was read, attempted and retired with the
-reason in its own Notes cell in the sheet. Causes are defined under *Coverage
-labels* above.
-
-| Cause | Rows |
-| ----- | ---- |
-| State the app cannot produce | BT-718 |
+**Decided rows: none.** All 21 rows of this sheet are `FULL`.
 
 **Dataview data preconditions.** The records the data-dependent tests
 need are minted once per run before any of them execute - a fast no-op rerun
@@ -385,7 +380,7 @@ suite sets a placeholder `remote_bucket_name` attribute on the test user
 | BT-805      | Premium account status display     | SUB-05                                                                                |
 | BT-806      | Expiration date text               | SUB-22 (partial on production: route-mocked states); LC-11 (the real states off production; sheet says "renews on" but the UI text is "Renew on") |
 | BT-807      | Verify Premium in the DB           | PREM-09 (production: the premium account is premium by an admin action, not a purchase); `test_subscription_state_transitions.py::TestSuccessfulCheckoutWritesPremium` |
-| BT-810      | Stripe ID registered in the DB     | `test_checkout_session_tax_config.py` (partial - the docker DB); AUDIT-01 / AUDIT-07 |
+| BT-810      | Stripe ID registered in the DB     | HEALTH-23 (production: every plan carries the Stripe ids it is sold under); `test_checkout_session_tax_config.py::TestSeededPlanValuesMatchTheConfig::test_no_seeded_plan_is_missing_a_stripe_id` |
 | BT-808, BT-809, BT-811 | Stripe dashboard verification | AUDIT-01 / AUDIT-05; AUDIT-11 (the catalogue holds the database plans only); AUDIT-12 (every account row) |
 
 ### Notes
@@ -402,16 +397,16 @@ suite sets a placeholder `remote_bucket_name` attribute on the test user
 | BT-906                                    | Prevent direct access to /thanks                                     | SUB-06                                                                       |
 | BT-907                                    | Subscription page updated to Premium                                 | SUB-04 (standing premium account)                                            |
 | BT-908                                    | Account Profile updated to Premium                                   | SUB-05 (standing premium account)                                            |
-| BT-915 / BT-916                           | Invoice page sections; invoice row data                              | SUB-26 (production: the account's real invoices); SUB-08 / SUB-09 (mocked billing data) |
+| BT-915 / BT-916                           | Invoice page sections; invoice row data                              | SUB-26 (production: the account's real invoices, plan line, card brand, last 4 digits and logo, and table headers); SUB-08 / SUB-09 (mocked billing data) |
 | BT-917                                    | Initiate downgrade                                                   | SUB-21 (partial on production: route-mocked; the real dialog state is LC-12 off production); LC-12 (confirmation modal + 30-day retention notice) |
 | BT-918                                    | Cancel downgrade (click No)                                          | SUB-21 (partial on production: route-mocked: No keeps the plan and sends nothing); LC-12 |
-| BT-919 / BT-921                           | Confirm cancellation; execute reactivation                           | SUB-11 / SUB-12 (partial on production: route-mocked: the banner and its clearing; the real Stripe side stays manual) |
+| BT-919 / BT-921                           | Confirm cancellation; execute reactivation                           | SUB-11 / SUB-12 (partial on production: route-mocked: the banner and its clearing); STRIPE-01 / STRIPE-02 (**opt-in** `RUN_STRIPE_WRITE=1`, development only: the real Stripe cancel and reactivation) |
 | BT-920                                    | Reactivation option                                                  | SUB-12 (partial on production: route-mocked: Continue Plan clears the cancellation); LC-13 (banner + Continue Plan visible off production) |
 | BT-922                                    | Expired premium user buttons                                         | SUB-25 (production: a real lapsed account); LC-06 (Upgrade + Manage both visible) |
 | BT-925                                    | Delete test user account                                             | HEALTH-35 (production: every deletion completed and left its user inactive; deletes nothing); LC-16 (per-run throwaway account, off production) |
-| BT-909..914, BT-923                       | DB / Stripe verification after a purchase                            | AUDIT-12 / AUDIT-13 / AUDIT-14 (every account row, its invoices and its webhook events); AUDIT-01..08; run the scan with `--cases release` for the BT-keyed report |
-| BT-902                                    | The hosted checkout page loads its form                              | CHECKOUT-02 (**opt-in**, development only: creates a real Checkout Session, then checks the hosted page, its fields and our amounts) |
-| BT-903                                    | Tax is calculated correctly (JP address)                             | CHECKOUT-02 (**opt-in**, development only) |
+| BT-909..914, BT-923                       | DB / Stripe verification after a purchase                            | AUDIT-12 / AUDIT-13 / AUDIT-14 (every account row, its invoices and its webhook events); AUDIT-01..08; run the scan with `--cases release` for the BT-keyed report; BT-909 also PREM-09 (`@slow`) |
+| BT-902                                    | The hosted checkout page loads its form                              | CHECKOUT-02 (**opt-in**, development, or production with `RUN_CHECKOUT_PROBE_PROD=1`: creates a real Checkout Session, then checks the hosted page, its fields and our amounts) |
+| BT-903                                    | Tax is calculated correctly (JP address)                             | CHECKOUT-02 (**opt-in**, development, or production with `RUN_CHECKOUT_PROBE_PROD=1`) |
 | BT-904                                    | Payment successful with test card                                    | manual - Stripe gates the submit behind a CAPTCHA |
 | BT-905                                    | Success page displays correctly                                      | SUB-24 (partial on production: route-mocked; the payment before it is BT-904) |
 | BT-924                                    | No product increase after payment                                    | AUDIT-11 |
@@ -439,7 +434,7 @@ and webhook checks for the others.
 | BT-1001                   | Free user login - no warning            | STO-01                                                                                     |
 | BT-1005                   | Upload image data                       | S3-01 (**RUN_S3_AWS=1**, `live`: the object lands in the real bucket, also on production); UPL-03 (UI half) |
 | BT-1006                   | Upload HDF5 file                        | S3-01 (**RUN_S3_AWS=1**, `live`: the object lands in the real bucket, also on production); UPL-04 (UI half) |
-| BT-1007                   | Premium user login                      | STO-10 (partial on production: route-mocked 503 from assign: the shared fallback notice; the notice shows the HTTP status line, not the backend's reason); STO-02 |
+| BT-1007                   | Premium user login                      | STO-10 (partial on production: route-mocked 503 from assign: the shared fallback notice; the notice shows the HTTP status line, not the backend's reason); STO-02; PREM-07 (**@prem**, `live`: the real success notice) |
 | BT-1010                   | Storage limit exceeded warning on login | STO-13 (partial on production: route-mocked quota); LC-03 (premium) / LC-08 (free), the real state off production |
 | BT-1011                   | Handle Later button                     | STO-13 (partial on production: route-mocked quota: Handle later stays); LC-03 |
 | BT-1012                   | Manage Files button                     | STO-13 (partial on production: route-mocked quota: Manage Files leaves); LC-08 |
@@ -460,8 +455,8 @@ and webhook checks for the others.
 | Sheet row           | Subject                             | Test                                                |
 | ------------------- | ----------------------------------- | --------------------------------------------------- |
 | BT-1110             | Public Dataview access + auth guard | DV-11 (API half); HEALTH-18 (the same contract through the deployed ALB) |
-| BT-1109             | premium assign/release CloudWatch lines | HEALTH-01 / HEALTH-02 / HEALTH-33 (production: the task side at rest); PREM-01 / PREM-02 (**@prem**, development only; partial - checks 1-2 from CloudWatch) |
-| BT-1101..1108, 1111 | AWS CLI / console probes            | `HEALTH-01`..`HEALTH-19`, `HEALTH-28`, `HEALTH-32` (read-only; `HEALTH_ENV`, `BASE_URL`). BT-1107 asserts fatal markers, not any ERROR; BT-1101's TLS half needs an https `BASE_URL` |
+| BT-1109             | premium tasks healthy at rest       | HEALTH-01 / HEALTH-02 / HEALTH-33 (production: service placed, every task healthy, at most one unowned warm spare) |
+| BT-1101..1108, 1111 | AWS CLI / console probes            | `HEALTH-01`..`HEALTH-19`, `HEALTH-28`, `HEALTH-32` (read-only; `HEALTH_ENV`, `BASE_URL`). BT-1107 is partial: it asserts fatal markers, not any ERROR. BT-1101's TLS half needs an https `BASE_URL`. BT-1111 also S3-02 and PREM-07 (the `input/` and `output/` prefixes of a real run) |
 
 ### Notes
 

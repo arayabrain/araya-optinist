@@ -3,7 +3,7 @@
 ## Executive Summary
 
 - **Maps every row** of the `Araya-Optinist System Test Cases Template` sheets to the automated test that covers it, so a release tester only hand-verifies the rows marked manual
-- **Twelve sheets, 424 of 467 rows automated** - every one of the remaining 43 (41 `MANUAL`, 2 `N/A`) is a decided row, retired with its reason in the sheet's own Notes cell, not an unwritten test
+- **Twelve sheets, 425 of 467 rows automated** - every one of the remaining 42 (41 `MANUAL`, 1 `N/A`) is a decided row, retired with its reason in the sheet's own Notes cell, not an unwritten test
 - **Not one suite** - coverage is spread across Playwright e2e, jest, and pytest; the notation below says which
 - **System sheets only** - the `Araya-OptiNiSt Release Test Cases Template` sheets (`BT-1xx` .. `BT-11xx`) are a separate scheme mapped in `infrastructure/documentation/RELEASE_TEST_COVERAGE.md`
 - **The two schemes do not correspond by trailing digits** - `BT-604` is "Premium profile display", not the `6204` concurrency race
@@ -145,8 +145,8 @@ than adjusting a total by hand.
 | 08 Public Instance               | 34      | 34        | 0      |
 | 09 Stripe Prdct Data Sync & Tax  | 36      | 33        | 3      |
 | 12 AWS Monitoring                | 22      | 20        | 2      |
-| 20 System & Security             | 33      | 28        | 5      |
-| **Total**                        | **467** | **424**   | **43** |
+| 20 System & Security             | 33      | 29        | 4      |
+| **Total**                        | **467** | **425**   | **42** |
 
 Every `Manual` row here is a **decided** row: read, attempted and retired with a
 reason in its Notes cell. Which rows, and under which cause, is in each sheet's
@@ -278,12 +278,12 @@ LC-27 asserts the stale-counter block and its reset against real MySQL.
 | 303                                                                                 | Post-deletion user check                                                                                                                                                                    | `test_user_deletion.py`; LC-16 (the deletion through the UI); HEALTH-35 (every account deletion completed and left its user inactive) |
 | 304                                                                                 | Subscription preserved after deletion                                                                                                                                                       | `test_user_deletion.py::TestDeleteUserWhoOwnsData::test_the_subscription_and_purchase_history_survive_unchanged` (`delete_user` over a real session; the subscription and purchase rows survive column-by-column)                                                        |
 | 289                                                                                 | Limit Grace boundary: `plan_id` stays 2, expiration past but inside the 30-day grace                                                                                                         | `test_crud_users_context.py` (`..._grace_period_last_day`, `..._one_day_past_grace_is_expired`, `..._expiring_today_enters_grace`) |
-| 214                                                                                 | Upgrade creates a checkout session and leaves for Stripe                                                                                                                                    | SUB-13 (mocked); CHECKOUT-01 / CHECKOUT-02 (**opt-in**, `RUN_CHECKOUT_PROBE=1`: a real `cs_test_` session, served 200 by Stripe, whose hosted page really renders the form and our amounts) |
+| 214                                                                                 | Upgrade creates a checkout session and leaves for Stripe                                                                                                                                    | SUB-13 (mocked); CHECKOUT-01 / CHECKOUT-02 (**opt-in**, `RUN_CHECKOUT_PROBE=1`: a real `cs_test_` session, served 200 by Stripe, whose hosted page really renders the form and our amounts); on production also `RUN_CHECKOUT_PROBE_PROD=1`: a live session, no "Sandbox" badge, nothing submitted |
 | 227                                                                                 | No plan change after a declined checkout | `test_subscription_state_transitions.py::TestDeclinedCheckoutWritesNoSubscription` |
 | 237                                                                                 | `plan_id` = 2 and `expiration` set after a successful checkout                                                                                                                              | `test_subscription_state_transitions.py::TestSuccessfulCheckoutWritesPremium` (incl. the expiration coming from Stripe's `current_period_end`, and `idx_user_id_unique` keeping it one row); SUBR-02 (**opt-in**: a fresh subscriber reaches plan 2 with the expiration equal to Stripe's period end) |
 | 243                                                                                 | Manage on the account profile opens the invoice page                                                                                                                                        | SUB-07                                                                                   |
-| 244                                                                                 | Invoice page renders every section                                                                                                                                                          | SUB-08 (partial - mocked billing responses, and the page renders no default-payment-method indicator for the row to check); AUDIT-09 (the invoice data on the page equals Stripe's own invoices); SUB-26 (the deployed page lists the account's real invoices) |
-| 245                                                                                 | Invoice row date, amount and status                                                                                                                                                         | SUB-09 (partial - mocked billing responses; reading clearly for the locale is a human judgment); AUDIT-09 (each value equals Stripe's own invoice); SUB-26 (date, total and status of each real invoice); SUBR-02 (**opt-in**: the invoices API lists exactly the new subscriber's paid invoice) |
+| 244                                                                                 | Invoice page renders every section                                                                                                                                                          | SUB-08 (mocked billing responses); AUDIT-09 (the invoice data on the page equals Stripe's own invoices); SUB-26 (production, a real Stripe account: the subscription info line, the card brand, last 4 digits and logo, the table headers, and each invoice row against `/api/subsc/invoices`) |
+| 245                                                                                 | Invoice row date, amount and status                                                                                                                                                         | SUB-09 (mocked billing responses); AUDIT-09 (each value equals Stripe's own invoice); SUB-26 (production: each rendered row against `/api/subsc/invoices`: the long en-US date, the total as `$X.XX`, and the status); SUBR-02 (**opt-in**: the invoices API lists exactly the new subscriber's paid invoice) |
 | 246                                                                                 | View opens the invoice detail                                                                                                                                                               | SUB-10 (the hosted-invoice target); AUDIT-09 (each invoice link resolves) |
 | 251                                                                                 | Manage Billing reaches the Stripe customer portal                                                                                                                                           | SUB-14 (partial - the portal-session request and the destination; the portal itself is Stripe's) |
 | 260                                                                                 | Confirm cancellation                                                                                                                                                                        | SUB-11; server-side counterpart `test_subscription_state_transitions.py::TestCancelTouchesOnlyTheDowngradeFlag` |
@@ -314,7 +314,7 @@ LC-27 asserts the stale-counter block and its reset against real MySQL.
 
 ### Notes
 
-**Decided rows: 37 of 105.** Each was read, attempted and retired with
+**Decided rows: 35 of 105.** Each was read, attempted and retired with
 the reason in its own Notes cell in the sheet. Causes are defined under
 *Coverage labels* above.
 
@@ -323,7 +323,6 @@ the reason in its own Notes cell in the sheet. Causes are defined under
 | Third-party surface | 215..226, 247, 248, 249, 275..284 |
 | CAPTCHA-gated | 228, 231 |
 | Real inbox delivery | 201, 206, 207, 252 (now `N/A`), 253 |
-| Case-specific | 244, 245 |
 | State the app cannot produce | 285, 294, 296 |
 
 Rows 238..242, 288, 292 and 305 are no longer decided. They are `FULL`, because
@@ -764,7 +763,7 @@ the reason in its own Notes cell in the sheet. Causes are defined under
 | 906                                          | Checkout does not mutate the Stripe product catalog                                                                                                                            | `test_checkout_session_tax_config.py::TestCheckoutDoesNotMutateTheStripeCatalog`                                                                                     |
 | 909                                          | `automatic_tax` enabled on the checkout session                                                                                                                                | `test_checkout_session_tax_config.py::TestCheckoutSessionTaxConfiguration::test_automatic_tax_is_enabled`                                                            |
 | 910                                          | `billing_address_collection` required                                                                                                                                          | `test_checkout_session_tax_config.py::TestCheckoutSessionTaxConfiguration` (required, plus `customer_update.address` so renewals stay taxed)                         |
-| 905                                          | Product count unchanged by a checkout                                                                                                                                           | `test_checkout_session_tax_config.py::TestCheckoutDoesNotMutateTheStripeCatalog` (partial - no create or update call reaches the catalog); AUDIT-01 (the live catalogue equals what the database sells on every run, so a duplicate product fails it without the before/after count; the checkout stimulus itself is CAPTCHA-gated, see 231); AUDIT-11 (the catalogue holds the database plans and nothing else, not run on development) |
+| 905                                          | Product count unchanged by a checkout                                                                                                                                           | `test_checkout_session_tax_config.py::TestCheckoutDoesNotMutateTheStripeCatalog` (no create or update call reaches the catalog); AUDIT-01 (the live catalogue equals what the database sells on every run, so a duplicate product fails it without the before/after count; the checkout stimulus itself is CAPTCHA-gated, see 231); AUDIT-11 (production: the catalogue holds the database plans and nothing else, so a duplicate product fails it and no count before and after a payment is necessary; not run on development) |
 | 914                                          | Collected address saved back to the customer                                                                                                                                    | `test_checkout_session_tax_config.py::TestCheckoutSessionTaxConfiguration::test_the_collected_address_is_saved_back_to_the_customer` (the `customer_update.address` we send); AUDIT-04 (the saved customer address read back off Stripe) |
 | 917, 918                                     | Purchase record written with the correct `user_id` and `plan_id`                                                                                                                | `test_checkout_session_tax_config.py::TestWebhookRecordsThePurchase` (the arguments handed to `record_purchase`, incl. the string-to-int conversion); `::TestTheWebhookItselfWritesThePurchaseRow`; `::TestPurchaseRowSurvivesTheDatabase` (918 - a real INSERT over a session, integer keys, timestamps, and a null key refused by the column constraint) |
 | 928 / 932                                    | Customer details, and expiration synced from Stripe                                                                                                                             | `test_stripe_customer_lookup.py::TestGetOrCreateStripeCustomer` (each lookup and create path); `test_subscription_state_transitions.py::TestSuccessfulCheckoutWritesPremium::test_expiration_comes_from_stripe_not_from_a_local_month` (our side of the comparison); 928 also AUDIT-04 (the premium account has exactly one customer and one subscription); 932 also AUDIT-05 (the live subscription, its price and its billing dates read back), AUDIT-08 (the stored billing dates match Stripe's) and AUDIT-12 (every account row matches its Stripe customer and subscription) |
@@ -772,21 +771,20 @@ the reason in its own Notes cell in the sheet. Causes are defined under
 | 922                                          | Webhook rejects an unsigned or forged payload                                                                                                                                  | `test_checkout.py::TestCheckoutRoutes` (rejected **and** the dispatcher never invoked)                                                                               |
 | 929                                          | Verify Stripe customer ID against the DB                                                                                                                                       | `test_stripe_customer_lookup.py`; AUDIT-04 (the real customer's metadata read back off Stripe); AUDIT-07 (no duplicate customer, and the stored ids match Stripe)                                                                                                                          |
 | 901, 902, 904, 907, 908, 923..927, 930, 931, 933..936 | Live Stripe catalogue, customer, subscription, invoice and event state | AUDIT-01..08 (`frontend/e2e/18-stripe-audit.spec.ts`: the live Stripe account read by GET, asserted per row); 923, 925 and 934 also AUDIT-13 (every subscription invoice has the plan price and its tax); 930 also AUDIT-12 (every account row matches its Stripe customer and subscription) |
-| 915, 916 | Tax and totals shown on the hosted checkout page | CHECKOUT-02 (**opt-in**: the hosted page really shows `$20.00` subtotal, `JCT (10%)` `$2.00` and the `$22.00` total. Previously written off as unreachable; the page loads fine in a browser, it is only the *submit* that Stripe gates behind a CAPTCHA) |
+| 915, 916 | Tax and totals shown on the hosted checkout page | CHECKOUT-02 (**opt-in**: the hosted page really shows `$20.00` subtotal, `JCT (10%)` `$2.00` and the `$22.00` total. Previously written off as unreachable; the page loads fine in a browser, it is only the *submit* that Stripe gates behind a CAPTCHA). On production also `RUN_CHECKOUT_PROBE_PROD=1`: a live session, nothing submitted |
 | 911, 912, 913 | Hosted form field markup and postal-code validation | manual - and not ours to assert: this is Stripe's own input validation, on Stripe's product. The app-side half is row 910: the session asks Stripe for a required billing address |
 | 919 | Customer address stored on the Stripe customer | AUDIT-04 (the live Stripe customer carries a billing address with a country, read through the API. It is not compared with the checkout input, which only Stripe's hosted page sees) |
 | 921                                          | Tax data in the webhook payload                                                                                                                                                 | AUDIT-02 (the live `checkout.session.completed` event's own `total_details.amount_tax`, read straight off the event, which is the observation the row asks for. See the note below for why the *code* that reads this payload still counts for nothing) |
 
 ### Notes
 
-**Decided rows: 4 of 36.** Each was read, attempted and retired with
+**Decided rows: 3 of 36.** Each was read, attempted and retired with
 the reason in its own Notes cell in the sheet. Causes are defined under
 *Coverage labels* above.
 
 | Cause | Rows |
 | ----- | ---- |
 | Third-party surface | 911, 912, 913 |
-| CAPTCHA-gated | 905 |
 
 - **921 is `FULL` through AUDIT-02, not through our code.** AUDIT-02 reads
   the live event's own `total_details.amount_tax`. `CheckoutService.verify_stripe_session` is the only code
@@ -940,13 +938,13 @@ of that lane they are read-only, and they skip on a local `BASE_URL`.
 | 2027             | CloudWatch metrics publishing                    | `test_sync_job.py::TestPublishMetrics`; `::TestValidationLogicMetrics`; `test_sync_job_db_state.py::TestSyncStatusTransitions`; HEALTH-14         |
 | 2028             | Published experiment public access (no auth)     | `test_dataview_publish.py::TestPublicDataviewReproduceWorkflow`; DV-09 / DV-10 / DV-11 / DV-14; HEALTH-18 (the anonymous 200 on the open API and the 401 a bad token earns, on the deployed ALB); HEALTH-29 (a real unpublished uid selected from the deployed database answers an anonymous reproduce with 404) |
 | 2029             | Large experiment sync performance                | manual - deferred. The row has no quantified load condition and no numeric pass threshold, and no environment is prepared for load measurement. `test_sync_job_db_state.py::TestSyncStatusTransitions`, `test_sync_job.py::TestValidationLogicMetrics` and `test_dataview_publish.py` pin the sync logic only |
-| 2030             | Disk full during sync                            | N/A - obsolete: the row assumes the older sync model that downloaded to instances. The job is now validate-only, so ENOSPC cannot produce `local_sync_status='error'`. The disk-full refill of a public read is `test_dataview_publish.py::TestPublicDataviewReproduceWorkflow::test_reproduce_disk_full_refill_returns_503_and_keeps_synced` |
+| 2030 | Disk full during a public refill | `test_dataview_publish.py::TestPublicDataviewReproduceWorkflow::test_reproduce_disk_full_refill_returns_503_and_keeps_synced` (ENOSPC injected into the refill: 503 `data_error`, no database write, 200 on the next request). No e2e test fills a deployed disk |
 | 2031             | Invalid experiment data in S3                    | `test_s3_storage_controller.py::TestValidateExperimentInS3`; `test_sync_job.py::TestValidateExperiment`; S3-04 (**opt-in**: the live error transition and the automatic recovery, against the S3 lane's own record); S3-07 (**RUN_S3_AWS=1**: the two configs taken out of the owner's real bucket, and the job fails the row to `error`) |
 | 2032             | Restored experiment data in S3                   | `test_sync_job_db_state.py::TestPendingSelectionStatuses`; `test_dataview_publish.py::TestPublicDataviewReproduceWorkflow`; S3-07 (**RUN_S3_AWS=1**: the live half - the two configs put back into the owner's real bucket, the next background run flipping the row `error -> synced` with its own `Successfully validated` line, and the anonymous public reproduce answering 200 again, which is the half row 722 leaves out) |
 
 ### Notes
 
-**Decided rows: 8 of 33.** Each was read, attempted and retired with
+**Decided rows: 7 of 33.** Each was read, attempted and retired with
 the reason in its own Notes cell in the sheet. Causes are defined under
 *Coverage labels* above.
 
@@ -954,7 +952,7 @@ the reason in its own Notes cell in the sheet. Causes are defined under
 | ----- | ---- |
 | Third-party surface | 2003, 2019, 2020 |
 | CAPTCHA-gated | 2005, 2011 |
-| Case-specific | 2022, 2030 (now `N/A`) |
+| Case-specific | 2022 |
 
 | Perf / soak judgment | 2029 |
 

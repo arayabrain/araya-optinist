@@ -294,7 +294,98 @@ test.describe("Free plan state", () => {
       (r) => r.url().includes("/api/subsc/invoices/"),
       { timeout: 30_000 },
     )
+    const mgmts = page.waitForResponse(
+      (r) =>
+        r.request().method() === "GET" &&
+        r.ok() &&
+        new URL(r.url()).pathname.endsWith("/api/subsc/mgmts"),
+      { timeout: 30_000 },
+    )
+    const card = page.waitForResponse(
+      (r) =>
+        r.request().method() === "GET" &&
+        r.ok() &&
+        new URL(r.url()).pathname.endsWith(
+          "/api/subsc/payment-methods/default",
+        ),
+      { timeout: 30_000 },
+    )
     await page.goto("/subscription/manage")
+    const longDate = (iso: string) =>
+      page.evaluate(
+        (d) =>
+          new Date(d).toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+          }),
+        iso,
+      )
+
+    const subscription = await (await mgmts).json()
+    if (subscription) {
+      let line: string
+      if (
+        !subscription.is_expired &&
+        !subscription.scheduled_downgrade &&
+        subscription.is_trial &&
+        subscription.trial_end
+      ) {
+        line = `Your free trial ends on ${await longDate(subscription.trial_end)}, when your first payment will be taken.`
+      } else {
+        const verb = subscription.is_expired
+          ? "expired on"
+          : subscription.scheduled_downgrade
+            ? "will expire on"
+            : "will renew on"
+        line = `Your subscription ${verb} ${await longDate(subscription.expiration)}`
+      }
+      await expect(
+        page.getByText(subscription.plan_name || "Premium Plan", {
+          exact: true,
+        }),
+      ).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText("Monthly", { exact: true })).toBeVisible()
+      await expect(page.getByText(line, { exact: true })).toBeVisible()
+    } else {
+      await expect(page.getByText("Free Plan", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      })
+      await expect(page.getByText("Free", { exact: true })).toBeVisible()
+      await expect(
+        page.getByText("Upgrade to access premium features", { exact: true }),
+      ).toBeVisible()
+    }
+
+    const pm = await (await card).json()
+    if (pm?.type === "card") {
+      const brands: Record<string, string> = {
+        visa: "Visa",
+        mastercard: "Mastercard",
+        amex: "American Express",
+        discover: "Discover",
+        jcb: "JCB",
+        diners: "Diners Club",
+        unionpay: "UnionPay",
+      }
+      const name = brands[pm.brand.toLowerCase()] ?? pm.brand
+      await expect(
+        page.getByText(`${name} ••••••${pm.last4}`, { exact: true }),
+      ).toBeVisible({ timeout: 30_000 })
+      const logo = page.locator(`img[alt="${name}"]`)
+      await expect(logo).toHaveAttribute(
+        "src",
+        new RegExp(`/card-brands/(?!default)`),
+      )
+      await expect
+        .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBeGreaterThan(0)
+    } else if (!pm) {
+      await expect(
+        page.getByText("No payment method on file", { exact: true }),
+      ).toBeVisible({ timeout: 30_000 })
+    }
+
     const invoices: { date: string; total: string; status: string }[] = await (
       await invoicesSeen
     ).json()
@@ -308,18 +399,16 @@ test.describe("Free plan state", () => {
     await expect(
       page.locator('button:has-text("Manage Billing")'),
     ).toBeVisible()
+    await expect(page.locator("thead th")).toHaveText([
+      "Date",
+      "Total",
+      "Status",
+      "Actions",
+    ])
     const rows = page.locator("tbody tr")
     await expect(rows).toHaveCount(invoices.length, { timeout: 30_000 })
     for (const [i, invoice] of invoices.entries()) {
-      const date = await page.evaluate(
-        (d) =>
-          new Date(d).toLocaleDateString("en-US", {
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-          }),
-        invoice.date,
-      )
+      const date = await longDate(invoice.date)
       await expect(rows.nth(i)).toContainText(date)
       await expect(rows.nth(i)).toContainText(invoice.total)
       await expect(rows.nth(i)).toContainText(invoice.status)
