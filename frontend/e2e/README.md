@@ -191,6 +191,7 @@ than falling back to development.
 ```bash
 cd frontend
 E2E_TARGET=prod npx playwright test e2e/17-aws-health.spec.ts
+E2E_TARGET=prod RUN_SLOW=1 npx playwright test e2e/15-premium-aws.spec.ts -g "PREM-09 "
 E2E_TARGET=prod RUN_CLEANUP=1 npx playwright test e2e/99-cleanup.spec.ts
 ```
 
