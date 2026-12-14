@@ -4,7 +4,7 @@ Storage usage tracking, calculation, and reconciliation.
 Extracted from cloud_utils.py for module cohesion.
 """
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy import update
@@ -468,11 +468,7 @@ async def get_current_user_storage_usage(user_id: int, force_live: bool = False)
                     f"stale or missing, calculating live"
                 )
 
-        # A slower scan of the same user must not store over a newer total
-        async with storage_scan_lock(f"user:{user_id}"):
-            live_usage = await _calculate_live_storage_usage(user_id)
-            await run_db_lookup(update_user_storage_usage, user_id, live_usage)
-
+        live_usage, _ = await recalculate_user_storage_usage(user_id)
         return live_usage
 
     except StorageOwnerInactive:
@@ -489,6 +485,25 @@ async def get_current_user_storage_usage(user_id: int, force_live: bool = False)
         logger.error(f"Failed to get current storage usage for " f"user {user_id}: {e}")
         storage_info = await run_db_lookup(get_user_storage_usage, user_id)
         return storage_info.get("storage_usage_bytes", 0) if storage_info else 0
+
+
+async def recalculate_user_storage_usage(user_id: int) -> Tuple[int, bool]:
+    """
+    Measure the user's usage from the active storage (S3, else the local
+    folders) and store it.
+
+    Returns:
+        The measured usage in bytes, and whether the stored row was written
+
+    StorageScanFailed and StorageOwnerInactive propagate: a scan that could not
+    measure stores nothing.
+    """
+    # A slower scan of the same user must not store over a newer total
+    async with storage_scan_lock(f"user:{user_id}"):
+        live_usage = await _calculate_live_storage_usage(user_id)
+        stored = await run_db_lookup(update_user_storage_usage, user_id, live_usage)
+
+    return live_usage, stored
 
 
 def _is_storage_data_fresh(storage_info: Dict, max_cache_age_minutes: int) -> bool:

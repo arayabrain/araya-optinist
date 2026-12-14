@@ -131,17 +131,12 @@ def stale_engine(engine):
 
 @pytest.fixture
 def s3_listing():
-    """The S3 client of both size scans: each listed prefix holds one object."""
+    """The S3 client of the size scan: each listed prefix holds one object."""
     client = MagicMock()
     page = {"Contents": [{"Size": OBJECT_BYTES}], "IsTruncated": False}
     client.list_objects_v2.return_value = page
-    client.get_paginator.return_value.paginate.side_effect = lambda **_: [page]
-    # The refresh's scan creates its own client; the recalculation's streaming
-    # scan takes the process's shared one
+    # The streaming scan takes the process's shared client
     with patch(
-        "studio.app.common.core.cloud.s3_storage_monitor.boto3.client",
-        return_value=client,
-    ), patch(
         "studio.app.common.core.cloud.s3_storage_monitor.get_s3_client",
         return_value=client,
     ):
@@ -239,16 +234,26 @@ async def test_an_inactive_owner_keeps_the_stored_usage_off_the_event_loop(
 
 
 @pytest.mark.asyncio
-async def test_the_refresh_scans_and_stores_off_the_event_loop(engine, s3_listing):
-    async with asgi_client(_app(asyncio.Event())) as client:
-        with statements_on_the_loop(engine) as on_loop:
-            response = await client.post("/storage-limit-alerts/refresh")
+@pytest.mark.parametrize(
+    "storage_type, measured",
+    [(RemoteStorageType.MOCK, 0), (RemoteStorageType.S3, SCANNED_BYTES)],
+    ids=["local", "s3"],
+)
+async def test_the_refresh_scans_and_stores_off_the_event_loop(
+    engine, s3_listing, storage_type, measured
+):
+    with patch.object(
+        RemoteStorageType, "get_activated_type", return_value=storage_type
+    ):
+        async with asgi_client(_app(asyncio.Event())) as client:
+            with statements_on_the_loop(engine) as on_loop:
+                response = await client.post("/storage-limit-alerts/refresh")
 
     assert response.status_code == 200
-    assert response.json()["updated_usage_bytes"] == SCANNED_BYTES
+    assert response.json()["updated_usage_bytes"] == measured
     assert response.json()["database_updated"] is True
     assert on_loop == []
-    assert _stored_usage(engine) == SCANNED_BYTES
+    assert _stored_usage(engine) == measured
 
 
 @pytest.mark.asyncio
@@ -399,10 +404,15 @@ async def test_a_failed_scan_lookup_keeps_the_stored_usage(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "storage_type", [RemoteStorageType.MOCK, RemoteStorageType.S3], ids=["local", "s3"]
+)
 async def test_the_refresh_answers_busy_and_keeps_the_usage_on_a_lookup_timeout(
-    engine, s3_listing
+    engine, s3_listing, storage_type
 ):
-    with _failing(engine, WORKSPACE_IDS_QUERY):
+    with patch.object(
+        RemoteStorageType, "get_activated_type", return_value=storage_type
+    ), _failing(engine, WORKSPACE_IDS_QUERY):
         async with asgi_client(_app(asyncio.Event())) as client:
             response = await client.post("/storage-limit-alerts/refresh")
 

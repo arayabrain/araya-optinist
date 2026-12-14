@@ -10,13 +10,16 @@ Tests cover:
 - GET /limit-warning/check - Quick warning status check
 """
 
+import os
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from studio.app.common.core.cloud.s3_storage_monitor import S3StorageMonitor
+from studio.app.common.core.storage.remote_storage_controller import RemoteStorageType
 from studio.app.common.core.subscription.constants import AlertType, StorageQuota
+from studio.app.dir_path import DIRPATH
 
 # ============================================================================
 # Fixtures
@@ -438,82 +441,67 @@ async def test_get_all_empty_alerts(mock_admin_user):
 # ============================================================================
 
 
+_TRACKING = "studio.app.common.core.cloud.storage_tracking"
+
+
 @pytest.mark.asyncio
 async def test_refresh_storage_success(mock_current_user):
     """Test /refresh endpoint successfully recalculates storage"""
     with patch(
-        "studio.app.common.routers.storage_limit_alerts.S3StorageMonitor"
-    ) as mock_monitor_class:
-        with patch(
-            "studio.app.common.core.cloud.storage_tracking.update_user_storage_usage"
-        ) as mock_update:
-            mock_monitor = Mock()
-            mock_monitor.get_user_s3_storage_size = AsyncMock(
-                return_value=3_500_000_000
-            )
-            mock_monitor.format_bytes.return_value = "3.5 GB"
-            mock_monitor_class.return_value = mock_monitor
+        f"{_TRACKING}._calculate_live_storage_usage",
+        new=AsyncMock(return_value=3_500_000_000),
+    ), patch(f"{_TRACKING}.update_user_storage_usage", return_value=True):
+        from studio.app.common.routers.storage_limit_alerts import refresh_storage_usage
 
-            mock_update.return_value = True
+        result = await refresh_storage_usage(current_user=mock_current_user)
 
-            from studio.app.common.routers.storage_limit_alerts import (
-                refresh_storage_usage,
-            )
-
-            result = await refresh_storage_usage(
-                current_user=mock_current_user,
-                remote_bucket_name="test-bucket",
-            )
-
-            assert result["success"] is True
-            assert result["updated_usage_bytes"] == 3_500_000_000
-            assert result["database_updated"] is True
+    assert result["success"] is True
+    assert result["updated_usage_bytes"] == 3_500_000_000
+    assert result["database_updated"] is True
 
 
 @pytest.mark.asyncio
-async def test_refresh_storage_no_bucket(mock_current_user):
-    """Test /refresh endpoint when no bucket configured"""
-    from studio.app.common.routers.storage_limit_alerts import refresh_storage_usage
+async def test_refresh_storage_measures_the_local_folders_off_s3(
+    mock_current_user, tmp_path
+):
+    """Off S3, /refresh stores the size of the workspace folders"""
+    workspace_id = 987002
+    for folder, size in (("input", 300), ("output", 200)):
+        path = tmp_path / folder / str(workspace_id)
+        path.mkdir(parents=True)
+        (path / "data.bin").write_bytes(b"\0" * size)
 
-    with pytest.raises(HTTPException) as exc_info:
-        await refresh_storage_usage(
-            current_user=mock_current_user,
-            remote_bucket_name=None,
-        )
+    with patch.dict(os.environ, {"SKIP_STORAGE_CHECKS": "false"}), patch.object(
+        RemoteStorageType, "get_activated_type", return_value=RemoteStorageType.MOCK
+    ), patch.object(DIRPATH, "INPUT_DIR", str(tmp_path / "input")), patch.object(
+        DIRPATH, "OUTPUT_DIR", str(tmp_path / "output")
+    ), patch(
+        f"{_TRACKING}.get_accessible_workspace_ids", return_value=[workspace_id]
+    ), patch(
+        f"{_TRACKING}.update_user_storage_usage", return_value=True
+    ) as mock_update:
+        from studio.app.common.routers.storage_limit_alerts import refresh_storage_usage
 
-    assert exc_info.value.status_code == 400
-    assert "No S3 bucket configured" in str(exc_info.value.detail)
+        result = await refresh_storage_usage(current_user=mock_current_user)
+
+    assert result["updated_usage_bytes"] == 500
+    # The stored value is what every later usage read returns
+    mock_update.assert_called_once_with(mock_current_user.id, 500)
 
 
 @pytest.mark.asyncio
 async def test_refresh_storage_database_update_fails(mock_current_user):
     """Test /refresh endpoint when database update fails"""
     with patch(
-        "studio.app.common.routers.storage_limit_alerts.S3StorageMonitor"
-    ) as mock_monitor_class:
-        with patch(
-            "studio.app.common.core.cloud.storage_tracking.update_user_storage_usage"
-        ) as mock_update:
-            mock_monitor = Mock()
-            mock_monitor.get_user_s3_storage_size = AsyncMock(
-                return_value=3_500_000_000
-            )
-            mock_monitor.format_bytes.return_value = "3.5 GB"
-            mock_monitor_class.return_value = mock_monitor
+        f"{_TRACKING}._calculate_live_storage_usage",
+        new=AsyncMock(return_value=3_500_000_000),
+    ), patch(f"{_TRACKING}.update_user_storage_usage", return_value=False):
+        from studio.app.common.routers.storage_limit_alerts import refresh_storage_usage
 
-            mock_update.return_value = False  # Database update failed
+        result = await refresh_storage_usage(current_user=mock_current_user)
 
-            from studio.app.common.routers.storage_limit_alerts import (
-                refresh_storage_usage,
-            )
-
-            result = await refresh_storage_usage(
-                current_user=mock_current_user,
-                remote_bucket_name="test-bucket",
-            )
-
-            assert result["success"] is True
-            assert result["database_updated"] is False
+    assert result["success"] is True
+    assert result["database_updated"] is False
 
 
 # ============================================================================
