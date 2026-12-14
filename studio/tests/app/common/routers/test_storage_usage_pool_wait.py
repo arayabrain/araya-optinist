@@ -242,6 +242,8 @@ async def test_an_inactive_owner_keeps_the_stored_usage_off_the_event_loop(
 async def test_the_refresh_scans_and_stores_off_the_event_loop(
     engine, s3_listing, storage_type, measured
 ):
+    # No database statement runs on the event loop on either storage; off S3
+    # the folder walk itself still does, and this workspace has no folders
     with patch.object(
         RemoteStorageType, "get_activated_type", return_value=storage_type
     ):
@@ -405,14 +407,20 @@ async def test_a_failed_scan_lookup_keeps_the_stored_usage(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "storage_type", [RemoteStorageType.MOCK, RemoteStorageType.S3], ids=["local", "s3"]
+    "storage_type, query",
+    [
+        (RemoteStorageType.MOCK, WORKSPACE_IDS_QUERY),
+        (RemoteStorageType.S3, WORKSPACE_IDS_QUERY),
+        (RemoteStorageType.S3, USER_QUERY),
+    ],
+    ids=["local-workspaces", "s3-workspaces", "s3-user"],
 )
 async def test_the_refresh_answers_busy_and_keeps_the_usage_on_a_lookup_timeout(
-    engine, s3_listing, storage_type
+    engine, s3_listing, storage_type, query
 ):
     with patch.object(
         RemoteStorageType, "get_activated_type", return_value=storage_type
-    ), _failing(engine, WORKSPACE_IDS_QUERY):
+    ), _failing(engine, query):
         async with asgi_client(_app(asyncio.Event())) as client:
             response = await client.post("/storage-limit-alerts/refresh")
 

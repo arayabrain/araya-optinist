@@ -599,8 +599,11 @@ def _get_active_user(user_id: int):
             return get_user_with_context_sync(db, user_id)
         except HTTPException as lookup_error:
             if lookup_error.status_code != 404:
-                # The lookup reports a database error as a 400
-                raise StorageScanFailed(user_id) from lookup_error
+                # The lookup reports a database error as a 400 raised while
+                # handling it; chain that error, so a pool timeout reads as one
+                raise StorageScanFailed(user_id) from (
+                    lookup_error.__context__ or lookup_error
+                )
             # Deleting an account leaves its storage row behind, so the
             # reconciliation job still selects it. Routine, not a fault.
             raise StorageOwnerInactive(user_id) from None
