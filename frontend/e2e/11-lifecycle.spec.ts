@@ -1284,10 +1284,11 @@ test.describe.serial("Subscription/storage warning lifecycle", () => {
     "from studio.app.common.core.background.cleanup_job import DataCleanupJob\n" +
     "print([u[0] for u in DataCleanupJob._get_users_for_cleanup()])\n"
 
-  // Deployed, INSTANCE_ID is pinned to the id the seed used, so the same
-  // per-instance filter the real workers apply narrows the answer to this
-  // account. Locally resolve_instance_id() returns "local" and the job skips
-  // the filter, which is why the cap check below exists there.
+  // INSTANCE_ID is pinned to the id the seed used, so the same per-instance
+  // filter the real workers apply narrows the answer to this account. Left
+  // unset, a local container resolves its host's id: "local" off EC2, which
+  // skips the filter, but the instance's own id on a runner hosted on EC2,
+  // which filters the seeded row out.
   //
   // The seed is checked first, before the several-minute app boot below. The
   // synthetic instance id keeps the row away from the selection every real
@@ -1306,7 +1307,10 @@ test.describe.serial("Subscription/storage warning lifecycle", () => {
         "not a verdict on the cleanup selection",
     ).toBe("1")
     const out = LOCAL
-      ? runInBackend("poetry run python -", CLEANUP_SELECT)
+      ? runInBackend(
+          `env INSTANCE_ID=${E2E_INSTANCE} poetry run python -`,
+          CLEANUP_SELECT,
+        )
       : runInDeployedBackend(CLEANUP_SELECT, E2E_INSTANCE)
     const list = out.slice(out.lastIndexOf("["))
     return JSON.parse(list) as number[]
