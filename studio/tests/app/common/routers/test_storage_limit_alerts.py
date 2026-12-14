@@ -464,22 +464,35 @@ async def test_refresh_storage_success(mock_current_user):
 async def test_refresh_storage_measures_the_local_folders_off_s3(
     mock_current_user, tmp_path
 ):
-    """Off S3, /refresh stores the size of the workspace folders"""
+    """Off S3, /refresh stores the size of the workspace folders, not what an S3
+    listing of the same workspace answers"""
     workspace_id = 987002
     for folder, size in (("input", 300), ("output", 200)):
         path = tmp_path / folder / str(workspace_id)
         path.mkdir(parents=True)
         (path / "data.bin").write_bytes(b"\0" * size)
+    # One 7-byte object per prefix: a total taken from S3 reads 14
+    s3 = Mock()
+    page = {"Contents": [{"Size": 7}], "IsTruncated": False}
+    s3.list_objects_v2.return_value = page
+    s3.get_paginator.return_value.paginate.side_effect = lambda **_: [page]
+    monitor = "studio.app.common.core.cloud.s3_storage_monitor"
 
-    with patch.dict(os.environ, {"SKIP_STORAGE_CHECKS": "false"}), patch.object(
-        RemoteStorageType, "get_activated_type", return_value=RemoteStorageType.MOCK
-    ), patch.object(DIRPATH, "INPUT_DIR", str(tmp_path / "input")), patch.object(
-        DIRPATH, "OUTPUT_DIR", str(tmp_path / "output")
-    ), patch(
-        f"{_TRACKING}.get_accessible_workspace_ids", return_value=[workspace_id]
-    ), patch(
-        f"{_TRACKING}.update_user_storage_usage", return_value=True
-    ) as mock_update:
+    with (
+        patch.dict(os.environ, {"SKIP_STORAGE_CHECKS": "false"}),
+        patch.object(
+            RemoteStorageType, "get_activated_type", return_value=RemoteStorageType.MOCK
+        ),
+        patch.object(DIRPATH, "INPUT_DIR", str(tmp_path / "input")),
+        patch.object(DIRPATH, "OUTPUT_DIR", str(tmp_path / "output")),
+        patch(f"{_TRACKING}.get_accessible_workspace_ids", return_value=[workspace_id]),
+        patch(f"{monitor}.get_accessible_workspace_ids", return_value=[workspace_id]),
+        patch(f"{monitor}.boto3.client", return_value=s3),
+        patch(f"{monitor}.get_s3_client", return_value=s3),
+        patch(
+            f"{_TRACKING}.update_user_storage_usage", return_value=True
+        ) as mock_update,
+    ):
         from studio.app.common.routers.storage_limit_alerts import refresh_storage_usage
 
         result = await refresh_storage_usage(current_user=mock_current_user)
