@@ -368,44 +368,26 @@ async def test_contract_refresh_storage_response(mock_current_user):
     Contract test: RefreshStorageResponse matches frontend interface.
     """
     with patch(
-        "studio.app.common.routers.storage_limit_alerts.S3StorageMonitor"
-    ) as MockMonitor:
-        with patch(
-            "studio.app.common.core.cloud.storage_tracking.update_user_storage_usage"
-        ) as mock_update:
-            with patch(
-                "studio.app.common.routers.storage_limit_alerts"
-                ".get_user_remote_bucket_name"
-            ) as mock_bucket:
-                mock_monitor_instance = Mock()
-                mock_monitor_instance.get_user_s3_storage_size = AsyncMock(
-                    return_value=5000000000
-                )
-                mock_monitor_instance.format_bytes = Mock(return_value="5.0 GB")
-                MockMonitor.return_value = mock_monitor_instance
+        "studio.app.common.core.cloud.storage_tracking._calculate_live_storage_usage",
+        new=AsyncMock(return_value=5000000000),
+    ), patch(
+        "studio.app.common.core.cloud.storage_tracking.update_user_storage_usage",
+        return_value=True,
+    ):
+        from studio.app.common.routers.storage_limit_alerts import refresh_storage_usage
 
-                mock_update.return_value = True
-                mock_bucket.return_value = "test-bucket"
+        result = await refresh_storage_usage(current_user=mock_current_user)
 
-                from studio.app.common.routers.storage_limit_alerts import (
-                    refresh_storage_usage,
-                )
+        validate_contract(
+            result,
+            REFRESH_STORAGE_RESPONSE_REQUIRED_FIELDS,
+            context="RefreshStorageResponse",
+        )
 
-                result = await refresh_storage_usage(
-                    current_user=mock_current_user,
-                    remote_bucket_name="test-bucket",
-                )
-
-                validate_contract(
-                    result,
-                    REFRESH_STORAGE_RESPONSE_REQUIRED_FIELDS,
-                    context="RefreshStorageResponse",
-                )
-
-                # Semantic validation
-                assert result["success"] is True
-                assert result["updated_usage_bytes"] > 0
-                assert isinstance(result["updated_usage_formatted"], str)
+        # Semantic validation
+        assert result["success"] is True
+        assert result["updated_usage_bytes"] > 0
+        assert isinstance(result["updated_usage_formatted"], str)
 
 
 # ============================================================================
