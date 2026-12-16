@@ -236,34 +236,22 @@ async def get_all_storage_alerts(
 @router.post("/refresh", response_model=Dict)
 async def refresh_storage_usage(
     current_user: User = Depends(get_current_user),
-    remote_bucket_name: str = Depends(get_user_remote_bucket_name),
 ):
     """
     Refresh storage usage calculation for the current user.
+
+    Measured from the active storage like every other recalculation: S3 on a
+    deployed tier, the local folders otherwise.
 
     Returns:
         Dict with updated storage information
     """
     try:
-        if not remote_bucket_name:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No S3 bucket configured for user",
-            )
-
-        monitor = S3StorageMonitor(remote_bucket_name)
-
-        # Recalculate current usage
-        current_usage = await monitor.get_user_s3_storage_size(current_user.id)
-
-        # Update database
         from studio.app.common.core.cloud.storage_tracking import (
-            update_user_storage_usage,
+            recalculate_user_storage_usage,
         )
 
-        success = await run_db_lookup(
-            update_user_storage_usage, current_user.id, current_usage
-        )
+        current_usage, success = await recalculate_user_storage_usage(current_user.id)
 
         if not success:
             logger.warning(
@@ -273,12 +261,12 @@ async def refresh_storage_usage(
         return {
             "success": True,
             "updated_usage_bytes": current_usage,
-            "updated_usage_formatted": monitor.format_bytes(current_usage),
+            "updated_usage_formatted": _get_storage_utilities().format_bytes(
+                current_usage
+            ),
             "database_updated": success,
         }
 
-    except HTTPException:
-        raise
     except StorageScanFailed as e:
         # Nothing stored: the scan could not measure, which is not 0 bytes
         if isinstance(e.__cause__, PoolTimeoutError):
