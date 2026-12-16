@@ -3,6 +3,11 @@
 The dev environment automatically starts and stops on a schedule to save costs
 (~46% reduction in compute spend).
 
+> **Temporary schedule:** development currently runs only on **Monday, Tuesday and
+> Thursday** (08:00-22:00 JST). This guide and other documentation may still say
+> "Monday - Friday" or "weekdays": treat Wednesday and Friday as off days, with the same
+> rules as weekends, including no `terraform apply` on development.
+
 ## Schedule
 
 | | Start | Stop |

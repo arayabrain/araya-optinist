@@ -1,5 +1,10 @@
 # RDS Engine Upgrade: MySQL Major Version Procedure
 
+> **Temporary schedule:** development currently runs only on **Monday, Tuesday and
+> Thursday** (08:00-22:00 JST). Where this procedure says "weekdays", read those three
+> days, and treat Wednesday and Friday like a weekend. See
+> [DEV_SCHEDULE_GUIDE.md](DEV_SCHEDULE_GUIDE.md).
+
 ## Executive Summary
 
 - **In-place MySQL major version upgrade** of the RDS instances in both environments, with `ModifyDBInstance`. Not a parallel instance: `RestoreDBInstanceFromDBSnapshot` has no engine version parameter, so a copy restores at `<FROM>` and still needs the same upgrade, frozen at its snapshot. The in-place upgrade keeps the warm storage volume.

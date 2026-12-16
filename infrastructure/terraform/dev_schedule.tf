@@ -554,7 +554,7 @@ output "dev_schedule_info" {
     start_time     = "08:00 JST (23:00 UTC) Mon,Tue,Thu"
     stop_time      = "22:00 JST (13:00 UTC) Mon,Tue,Thu"
     stop_mode      = var.dev_schedule_stop_mode
-    weekends       = "Stopped (Fri 22:00 -> Mon 08:00 JST)"
+    weekends       = "Stopped (Thu 22:00 -> Mon 08:00 JST)"
     override       = "aws ssm put-parameter --name /${var.environment}/optinist/schedule-override --value on --type String --overwrite"
     manual_start   = "aws lambda invoke --function-name ${var.environment}-dev-scheduler --payload '{\"action\":\"start\"}' /dev/stdout"
     manual_stop    = "aws lambda invoke --function-name ${var.environment}-dev-scheduler --payload '{\"action\":\"stop\",\"stop_mode\":\"stop\"}' /dev/stdout"

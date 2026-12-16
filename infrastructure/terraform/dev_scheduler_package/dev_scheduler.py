@@ -6,7 +6,8 @@ Starts and stops development environment resources on a schedule to save costs.
 Schedule (JST):
 - Start: Mon, Tue, Thu 08:00 (resources ready by ~08:15)
 - Stop:  Mon, Tue, Thu 22:00
-- Weekends: Stopped (Fri 22:00 -> Mon 08:00)
+- Wednesday: Stopped (Tue 22:00 -> Thu 08:00)
+- Friday and weekends: Stopped (Thu 22:00 -> Mon 08:00)
 
 Commands (replace <env> with environment name, e.g. "development"):
 

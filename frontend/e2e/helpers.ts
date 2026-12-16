@@ -1369,7 +1369,7 @@ export function activeFreeUsers(minutes: number): string[] {
 
 // The scheduler runs development 23:00 -> 13:00 UTC on Mon, Tue and Thu JST:
 // it starts at cron(0 23 ? * SUN,MON,WED) and stops at cron(0 13 ? * MON,TUE,THU)
-const START_DAYS_UTC = [0, 1, 3]
+export const START_DAYS_UTC = [0, 1, 3]
 const STOP_DAYS_UTC = [1, 2, 4]
 
 export function devIsUp(now: Date): boolean {
