@@ -829,6 +829,7 @@ resource "aws_cloudwatch_metric_alarm" "monthly_cost_high" {
   period              = "86400"
   statistic           = "Maximum"
   threshold           = var.monthly_budget_usd
+  treat_missing_data  = "ignore"
   alarm_description   = "Projected monthly spend exceeds budget ($${var.monthly_budget_usd})"
   alarm_actions       = local.critical_alerts_actions
   ok_actions          = local.critical_alerts_actions
