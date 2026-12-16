@@ -1,14 +1,18 @@
 import { test, expect, Page } from "@playwright/test"
 
 import {
+  DATA_WS,
   FREE_USER,
   PREMIUM_USER,
+  ensureTutorialRecords,
   freeStorageState,
   goToWorkspaces,
   gotoDashboard,
   login,
   logout,
   mockPremiumAssignment,
+  openWorkspace,
+  reproduceTutorial,
   routeGate,
   skipWithoutCreds,
 } from "./helpers"
@@ -156,6 +160,113 @@ test("STO-09 - Scaling in progress keeps the preparing notice up", async ({
   expect(await premiumShared(page)).toBeNull()
 })
 
+// The assignment is mocked, so a premium sign-in on a deployed stack claims no instance
+async function mockPremiumSession(page: Page) {
+  await mockPremiumAssignment(page)
+  await page.route("**/users/me/premium/assign", (route) => route.abort())
+  await page.route("**/users/me/premium/release*", (route) =>
+    route.fulfill({ json: { released: true } }),
+  )
+}
+
+test("STO-10 - A failed assignment announces the shared fallback", async ({
+  page,
+}) => {
+  skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
+  // The backend's only non-retryable failure: 503 with a detail
+  await mockPremiumAssignment(page, { scaling: true })
+  await page.route("**/users/me/premium/assign", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { detail: "No premium instance is available" },
+    }),
+  )
+  const assigned = page.waitForRequest((r) =>
+    r.url().includes("/users/me/premium/assign"),
+  )
+  await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
+  await assigned
+
+  // The notice shows the axios status line today, not the detail
+  await expect(
+    page.getByText(
+      /^Premium assignment issue: Request failed with status code 503\. Falling back to shared resources\.$/,
+    ),
+  ).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator(`text=${DEDICATED_SNACKBAR}`)).toHaveCount(0)
+})
+
+// The provider persists this flag after it stores the beacon token
+async function premiumSessionReady(page: Page) {
+  await expect
+    .poll(
+      () => page.evaluate(() => sessionStorage.getItem("premium_hasAttempted")),
+      { timeout: 30_000 },
+    )
+    .toBe("true")
+}
+
+test("STO-11 - Inactivity warning: Stay Active heartbeats, a 401 logs out", async ({
+  page,
+}) => {
+  skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
+  await mockPremiumSession(page)
+  await page.clock.install()
+  await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
+  await premiumSessionReady(page)
+
+  const warning = page.locator("text=Premium Instance Inactivity Warning")
+  const stayActive = page.getByRole("button", { name: "Stay Active" })
+  await page.clock.fastForward(65 * 60 * 1000)
+  await expect(warning).toBeVisible({ timeout: 15_000 })
+
+  // dispatchEvent: a real pointerdown is page activity and dismisses the warning by itself
+  const heartbeat = page.waitForRequest(
+    (r) =>
+      r.url().includes("/users/me/premium/heartbeat") && r.method() === "POST",
+  )
+  await stayActive.dispatchEvent("click")
+  await heartbeat
+  await expect(warning).toBeHidden({ timeout: 15_000 })
+
+  await page.clock.fastForward(65 * 60 * 1000)
+  await expect(warning).toBeVisible({ timeout: 15_000 })
+  await page.route("**/users/me/premium/heartbeat", (route) =>
+    route.fulfill({ status: 401, json: { detail: "Not authenticated" } }),
+  )
+  await stayActive.dispatchEvent("click")
+  const expired = page
+    .locator(".MuiAlert-filledError")
+    .filter({ hasText: "Session Expired" })
+  await expect(expired).toBeVisible({ timeout: 30_000 })
+  await expect(expired).toContainText(
+    "Your session has expired. Redirecting to login...",
+  )
+  await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+})
+
+test("STO-12 - Premium logout sends one release beacon", async ({ page }) => {
+  skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
+  await mockPremiumSession(page)
+  const beacons: string[] = []
+  const freeLogouts: string[] = []
+  page.on("request", (r) => {
+    if (r.url().includes("/users/me/premium/release-beacon")) {
+      beacons.push(r.postData() ?? "")
+    }
+    if (r.url().includes("/users/me/free/logout")) freeLogouts.push(r.url())
+  })
+  await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
+  // A logout before the beacon token lands sends no beacon
+  await premiumSessionReady(page)
+
+  await logout(page)
+  await expect(page).toHaveURL(/\/login/, { timeout: 15_000 })
+  await expect.poll(() => beacons.length).toBe(1)
+  expect(JSON.parse(beacons[0])).toEqual({ token: "e2e" })
+  expect(freeLogouts).toEqual([])
+})
+
 // ---------------------------------------------------------------------------
 // Storage panel detail on /workspaces: bar colours, warning dismissal, and
 // the reload button's in-flight state. These reuse the saved session - none
@@ -279,6 +390,107 @@ test.describe("Storage panel detail", () => {
     await expect(
       modal.getByText("Storage Limit Exceeded", { exact: true }),
     ).toBeVisible({ timeout: 30_000 })
+  })
+
+  test("STO-13 - Storage Limit Exceeded: Handle later stays, Manage Files leaves", async ({
+    page,
+  }) => {
+    skipWithoutCreds()
+    await page.route("**/storage-limit-alerts/limit-warning", (route) =>
+      route.fulfill({ json: OVER_QUOTA_ALERT }),
+    )
+    const modal = page.locator('[role="dialog"]')
+    const title = modal.getByText("Storage Limit Exceeded", { exact: true })
+    await page.goto("/dashboard")
+    await expect(title).toBeVisible({ timeout: 30_000 })
+    for (const [label, value] of [
+      ["Current Usage:", "6 GB"],
+      ["Free Plan Limit:", "5 GB"],
+      ["Excess Data:", "1 GB"],
+    ]) {
+      await expect(modal.getByText(label)).toBeVisible()
+      await expect(modal.getByText(value, { exact: true })).toBeVisible()
+    }
+    // A free account has a deletion date, which is what offers the upgrade
+    await expect(modal.getByRole("button", { name: "Upgrade" })).toBeVisible()
+
+    await modal.getByRole("button", { name: "Handle later" }).click()
+    await expect(modal).toBeHidden()
+    await expect(page).toHaveURL(/\/dashboard$/)
+
+    // The dismissal is persisted (STO-06); clear it to see the modal again
+    await page.evaluate(() => localStorage.removeItem("dismissedAlerts"))
+    await page.goto("/dashboard")
+    await expect(title).toBeVisible({ timeout: 30_000 })
+    await modal.getByRole("button", { name: "Manage Files" }).click()
+    await expect(modal).toBeHidden()
+    await expect(page).toHaveURL(/\/workspaces$/, { timeout: 15_000 })
+  })
+
+  test("STO-14 - The run gate blocks over quota and only warns near it", async ({
+    page,
+  }) => {
+    skipWithoutCreds()
+    test.setTimeout(300_000)
+    await gotoDashboard(page)
+    await openWorkspace(page, DATA_WS)
+    await ensureTutorialRecords(page, DATA_WS)
+    await reproduceTutorial(page, "Tutorial1")
+
+    let alert = { alert_level: "danger", storage_usage_percent: 105 }
+    let checks = 0
+    await page.route("**/storage-limit-alerts/me", (route) => {
+      checks += 1
+      return route.fulfill({ json: { has_alert: true, alert } })
+    })
+    // No real run may start: count the run requests and stop each one
+    const runs: string[] = []
+    await page.route(/\/run\/\d+(\/[^/]+)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      runs.push(route.request().url())
+      return route.abort()
+    })
+    const runButton = (label: string) =>
+      page.getByRole("button", { name: label, exact: true })
+    const runAllMode = async () => {
+      await page
+        .locator('button:has([data-testid="ArrowDropDownIcon"])')
+        .click()
+      await page.getByRole("menuitem", { name: "RUN ALL", exact: true }).click()
+      await expect(runButton("RUN ALL")).toBeVisible()
+    }
+    const runDialog = page.locator(
+      '[role="dialog"]:has-text("Name and run workflow")',
+    )
+    const blocked = page.getByText(
+      "Cannot run job: Storage quota exceeded (105.0% used). Please free up space before running jobs.",
+    )
+    const warned = page.getByText(
+      "Warning: Storage usage is high (95.0% used). Consider freeing up space.",
+    )
+
+    // A reproduce leaves the split button on RUN (rerun by uid)
+    await runButton("RUN").click()
+    await expect(blocked.first()).toBeVisible({ timeout: 15_000 })
+    await runAllMode()
+    await runButton("RUN ALL").click()
+    // notistack drops the duplicate snackbar, so count the gate checks
+    await expect.poll(() => checks).toBe(2)
+    await expect(blocked.first()).toBeVisible()
+    await expect(runDialog).toBeHidden()
+    expect(runs).toEqual([])
+
+    alert = { alert_level: "critical", storage_usage_percent: 95 }
+    await runButton("RUN ALL").click()
+    await expect(warned.first()).toBeVisible({ timeout: 15_000 })
+    await expect(runDialog).toBeVisible({ timeout: 15_000 })
+    const runAll = page.waitForRequest(
+      (r) => r.method() === "POST" && /\/run\/\d+$/.test(r.url()),
+    )
+    await runDialog.getByLabel("name").fill("e2e-gate")
+    await runDialog.getByRole("button", { name: "Run", exact: true }).click()
+    await runAll
+    await expect.poll(() => runs.length).toBe(1)
   })
 
   test("STO-08 - Reload is disabled with a spinner while refreshing", async ({

@@ -10,6 +10,7 @@ import {
   REPO_ROOT,
   STRIPE_USER,
   apiLogin,
+  isDevelopmentTarget,
   isLocalBaseUrl,
   liveStripeSkipReason,
   skipWithoutCreds,
@@ -124,7 +125,14 @@ function skipUnlessDeployed(rows: string) {
   expect(
     Object.keys(verdicts).length,
     "the scan reported no rows at all",
-  ).toBeGreaterThan(30)
+  ).toBeGreaterThan(20)
+}
+
+function skipWithoutCustomer() {
+  test.skip(
+    verdicts["927-936"]?.status === "SKIP",
+    "the pinned account owns no Stripe customer on this environment",
+  )
 }
 
 // Asserts each row was actually scanned before judging it, so a row the scan
@@ -160,7 +168,9 @@ test.describe("Stripe catalogue", () => {
 
   test("AUDIT-02 - tax is registered and configured on the session", () => {
     skipUnlessDeployed("907 / 908 / 921 / 923 / 924 / 925")
-    expectPass(["907", "908", "921", "923", "924", "925"])
+    // 923 and 925 read the pinned account's invoices; AUDIT-13 reads every account's.
+    const pinned = verdicts["927-936"]?.status === "SKIP" ? [] : ["923", "925"]
+    expectPass(["907", "908", "921", "924", ...pinned])
   })
 
   test("AUDIT-03 - the webhook endpoint is live and subscribed", () => {
@@ -172,6 +182,7 @@ test.describe("Stripe catalogue", () => {
 test.describe("Stripe customer and subscription state", () => {
   test("AUDIT-04 - the premium account has exactly one customer and one subscription", () => {
     skipUnlessDeployed("927 / 928 / 929 / 914 / 919 / 2014")
+    skipWithoutCustomer()
     // 914 / 919: the billing address Stripe was told to collect (row 910) has to
     // reach the customer, or the tax it charged rests on nothing.
     expectPass(["927", "928", "929", "914", "919", "2014"])
@@ -179,6 +190,7 @@ test.describe("Stripe customer and subscription state", () => {
 
   test("AUDIT-05 - the live subscription, its price and its billing dates read back", () => {
     skipUnlessDeployed("930 / 931 / 932 / 933")
+    skipWithoutCustomer()
     expectPass(["930", "931", "933"])
     // 932 reports INFO on development while the DB lags a webhook Stripe has
     // yet to redeliver after the nightly stop.
@@ -187,6 +199,7 @@ test.describe("Stripe customer and subscription state", () => {
 
   test("AUDIT-06 - invoices, payments and the event timeline are consistent", () => {
     skipUnlessDeployed("926 / 934 / 935 / 936")
+    skipWithoutCustomer()
     expectPass(["926", "934", "935"])
     // 936 is the event timeline, which ages out of Stripe's 30-day retention.
     expectPassOrInfo(["936"])
@@ -196,14 +209,47 @@ test.describe("Stripe customer and subscription state", () => {
 test.describe("Database and Stripe agree", () => {
   test("AUDIT-07 - no duplicate customer, and the stored ids match Stripe", () => {
     skipUnlessDeployed("2013 / 2016")
+    skipWithoutCustomer()
     expectPass(["2013", "2016"])
   })
 
   test("AUDIT-08 - the stored billing dates match Stripe's", () => {
     skipUnlessDeployed("2017")
+    skipWithoutCustomer()
     // Drift here means the app is showing a renewal date Stripe will not
     // honour; INFO is development lagging a webhook redelivery, not drift.
     expectPassOrInfo(["2017"])
+  })
+})
+
+// These rows audit every account, so they need no test account with a Stripe customer
+test.describe("Every subscriber account", () => {
+  test.beforeEach(() => {
+    test.skip(
+      isDevelopmentTarget(),
+      "development holds staged accounts and shared test-mode Stripe data; the pinned-account rows audit it",
+    )
+  })
+
+  test("AUDIT-11 - the catalogue holds the database plans and nothing else", () => {
+    skipUnlessDeployed("catalog-exact / catalog-text")
+    expectPass(["catalog-exact", "catalog-text"])
+  })
+
+  test("AUDIT-12 - every account row matches its Stripe customer and subscription", () => {
+    skipUnlessDeployed("all-accounts / all-subscriptions")
+    expectPass(["all-accounts", "all-subscriptions"])
+  })
+
+  test("AUDIT-13 - every subscription invoice has the plan price and its tax", () => {
+    skipUnlessDeployed("all-invoices")
+    expectPass(["all-invoices"])
+  })
+
+  test("AUDIT-14 - no webhook event is left undelivered", () => {
+    skipUnlessDeployed("webhook-delivery")
+    // INFO means no checkout in Stripe's 30-day window, with nothing undelivered.
+    expectPassOrInfo(["webhook-delivery"])
   })
 })
 

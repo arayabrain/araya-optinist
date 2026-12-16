@@ -8,6 +8,13 @@ import {
   ensureWorkspaceId,
   createWorkspace,
   DATA_WS,
+  apiHeaders,
+  apiUrl,
+  importSampleData,
+  login,
+  mockPremiumAssignment,
+  PREMIUM_USER,
+  routeGate,
 } from "./helpers"
 
 // Workspace list: create, display, navigation, storage reload, delete
@@ -94,6 +101,12 @@ test.describe("Workspace", () => {
     const reloadButton = page.locator('button:has-text("Reload")')
     await expect(reloadButton).toBeVisible()
 
+    // Held open so the in-flight state can be seen before the result
+    const gate = routeGate()
+    await page.route("**/workspaces/refresh-storage", async (route) => {
+      await gate.held
+      await route.continue()
+    })
     const refreshed = page.waitForResponse(
       (r) =>
         r.url().includes("/workspaces/refresh-storage") &&
@@ -101,6 +114,11 @@ test.describe("Workspace", () => {
       { timeout: 60_000 },
     )
     await reloadButton.click()
+    await expect(reloadButton).toBeDisabled()
+    await expect(
+      reloadButton.locator(".MuiCircularProgress-root"),
+    ).toBeVisible()
+    gate.release()
     const { refreshed_workspaces } = await (await refreshed).json()
 
     // The count is part of the copy, and it comes from the response rather than
@@ -111,6 +129,64 @@ test.describe("Workspace", () => {
         { exact: true },
       ),
     ).toBeVisible({ timeout: 60_000 })
+    await expect(reloadButton).toBeEnabled()
+  })
+
+  test("WS-08 - Reload after a delete shows the lower usage", async ({
+    page,
+  }) => {
+    test.setTimeout(300_000)
+    const name = `e2e-usage-${Date.now()}`
+    const id = await ensureWorkspaceId(page, name)
+    try {
+      await page.goto(`/workspaces/${id}`)
+      await importSampleData(page, name)
+
+      // The page text must match the usage the Reload response carried
+      const reloadUsage = async () => {
+        let refreshDone = false
+        const refreshed = page.waitForResponse(
+          (r) => {
+            if (r.url().includes("/workspaces/refresh-storage")) {
+              refreshDone = true
+            }
+            return refreshDone
+          },
+          { timeout: 60_000 },
+        )
+        // Only the panel re-read that follows the refresh, not the page load's
+        const usage = page.waitForResponse(
+          (r) =>
+            refreshDone &&
+            r.url().endsWith("/storage-limit-alerts/usage") &&
+            r.request().method() === "GET",
+          { timeout: 60_000 },
+        )
+        await page.locator('button:has-text("Reload")').click()
+        await refreshed
+        const body = await (await usage).json()
+        await expect(
+          page.getByText(`Used: ${body.storage_usage_formatted}`),
+        ).toBeVisible({ timeout: 30_000 })
+        return body.storage_usage_bytes as number
+      }
+      await goToWorkspaces(page)
+      const before = await reloadUsage()
+
+      const deleted = await page.request.delete(`${apiUrl()}/workspace/${id}`, {
+        headers: await apiHeaders(page),
+      })
+      expect(deleted.ok(), await deleted.text()).toBe(true)
+      await page.reload()
+      const after = await reloadUsage()
+      expect(after).toBeLessThan(before)
+    } finally {
+      await page.request
+        .delete(`${apiUrl()}/workspace/${id}`, {
+          headers: await apiHeaders(page),
+        })
+        .catch(() => {})
+    }
   })
 
   test("WS-07 - Storage refresh fires once per session", async ({ page }) => {
@@ -226,4 +302,27 @@ test.describe("Workspace", () => {
       page.locator(`.MuiDataGrid-row:has-text("${WS_NAME}")`),
     ).toHaveCount(0, { timeout: 15_000 })
   })
+})
+
+test("WS-09 - A premium user creates a new workspace", async ({ page }) => {
+  skipWithoutCreds(PREMIUM_USER, "TEST_PREMIUM_EMAIL/TEST_PREMIUM_PASSWORD")
+  // The assignment is mocked, so the sign-in claims no instance
+  await mockPremiumAssignment(page)
+  await page.route("**/users/me/premium/assign", (route) => route.abort())
+  await login(page, PREMIUM_USER.email, PREMIUM_USER.password)
+  const name = `e2e-ws-premium-${Date.now()}`
+  try {
+    await createWorkspace(page, name)
+    await expect(
+      page
+        .locator(`.MuiDataGrid-row:has-text("${name}")`)
+        .first()
+        .locator('[data-field="data_usage"]'),
+    ).toHaveText("0 Bytes")
+  } finally {
+    const id = await ensureWorkspaceId(page, name)
+    await page.request.delete(`${apiUrl()}/workspace/${id}`, {
+      headers: await apiHeaders(page),
+    })
+  }
 })

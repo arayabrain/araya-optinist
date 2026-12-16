@@ -1,6 +1,6 @@
 import * as path from "path"
 
-import { test, expect, Page } from "@playwright/test"
+import { test, expect, Page, Route } from "@playwright/test"
 
 import {
   skipWithoutCreds,
@@ -160,6 +160,62 @@ test.describe("Workflow Execution", () => {
       timeout: 15_000,
     })
     await expect(snackbar(page, NO_ALGORITHM_NODES)).toHaveCount(0)
+  })
+
+  test("WF-10 - Rapid RUN clicks send one run request until the 3 s cooldown ends", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000)
+    await openWorkspace(page, DATA_WS)
+    await ensureTutorialRecords(page, DATA_WS)
+    await reproduceTutorial(page, "Tutorial1")
+
+    // Held, never forwarded: no workflow starts, and only the cooldown can drop the extra clicks
+    const held: Route[] = []
+    let sent = 0
+    await page.route(/\/run\/\d+\/[^/?]+$/, async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback()
+        return
+      }
+      sent++
+      held.push(route)
+    })
+    await page.locator('button:has([data-testid="ArrowDropDownIcon"])').click()
+    await page.locator('li:text-is("RUN")').click()
+    const runButton = page.locator('button:text-is("RUN")')
+
+    // Each click runs the real storage check first, so a click is settled
+    // only after its check answered
+    let checks = 0
+    page.on("response", (r) => {
+      if (r.url().endsWith("/storage-limit-alerts/me")) checks++
+    })
+    const clickAndSettle = async (clicks: number) => {
+      const done = checks + clicks
+      for (let i = 0; i < clicks; i++) await runButton.click()
+      await expect.poll(() => checks, { timeout: 30_000 }).toBe(done)
+      await page.waitForTimeout(300)
+    }
+    // A paused clock: only fastForward can end the cooldown, not a slow check
+    await page.clock.install()
+    await page.clock.pauseAt(Date.now() + 1_000)
+
+    try {
+      await clickAndSettle(4)
+      expect(sent, "one run request for the burst of clicks").toBe(1)
+
+      await page.clock.fastForward(2_900)
+      await clickAndSettle(1)
+      expect(sent, "a click at 2.9 s is still dropped").toBe(1)
+
+      // The cooldown is 3 s, not a permanent block
+      await page.clock.fastForward(100)
+      await runButton.click()
+      await expect.poll(() => sent).toBe(2)
+    } finally {
+      for (const route of held) await route.abort()
+    }
   })
 
   test("WF-09 - Tab navigation between Workflow/Visualize/Record", async ({
