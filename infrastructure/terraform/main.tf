@@ -460,7 +460,7 @@ variable "monthly_budget_usd" {
 }
 
 variable "enable_dev_schedule" {
-  description = "Enable scheduled start/stop for dev environment (08:00-22:00 JST Mon-Fri)"
+  description = "Enable scheduled start/stop for dev environment (08:00-22:00 JST Mon, Tue, Thu)"
   type        = bool
   default     = false
 }
