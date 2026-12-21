@@ -333,20 +333,20 @@ class WorkflowNodeDataFilter:
 
         if dff is not None:
             info["dff"] = FluoData(dff, file_name="dff")
-        # lccd_detect keeps its own all_roi and its always-empty non_cell_roi
+        # lccd_detect keeps its own all_roi
         if "lccd" not in type:
             info["all_roi"] = RoiData(
                 roi_masks.label_image(),
                 output_dir=output_dir,
                 file_name="all_roi",
             )
-            info["non_cell_roi"] = RoiData(
-                roi_masks.label_image(iscell_filtered == 0),
-                output_dir=output_dir,
-                # suite2p names its file noncell_roi
-                file_name=getattr(
-                    output_info.get("non_cell_roi"), "file_name", "non_cell_roi"
-                ),
-            )
+        info["non_cell_roi"] = RoiData(
+            roi_masks.label_image(iscell_filtered == 0),
+            output_dir=output_dir,
+            # suite2p names its file noncell_roi
+            file_name=getattr(
+                output_info.get("non_cell_roi"), "file_name", "non_cell_roi"
+            ),
+        )
 
         return info

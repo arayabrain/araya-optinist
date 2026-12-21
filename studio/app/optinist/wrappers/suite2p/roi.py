@@ -30,7 +30,16 @@ REG_KEYS = ("yrange", "xrange", "badframes")
 
 def suite2p_roi(
     ops: Suite2pData, output_dir: str, params: dict = None, **kwargs
-) -> dict(ops=Suite2pData, fluorescence=FluoData, iscell=IscellData):
+) -> dict(
+    ops=Suite2pData,
+    fluorescence=FluoData,
+    iscell=IscellData,
+    max_proj=ImageData,
+    Vcorr=ImageData,
+    all_roi=RoiData,
+    non_cell_roi=RoiData,
+    cell_roi=RoiData,
+):
     import numpy as np
     from suite2p import default_settings, pipeline
     from suite2p.run_s2p import _assign_torch_device

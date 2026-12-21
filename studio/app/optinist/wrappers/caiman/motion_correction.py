@@ -22,7 +22,7 @@ logger = AppLogger.get_logger()
 
 def caiman_mc(
     image: ImageData, output_dir: str, params: dict = None, **kwargs
-) -> dict(mc_images=ImageData, meanImg=ImageData, refImg=ImageData):
+) -> dict(mc_images=ImageData, meanImg=ImageData, refImg=ImageData, rois=RoiData):
     import numpy as np
     from caiman import load_memmap, save_memmap
     from caiman.motion_correction import MotionCorrect

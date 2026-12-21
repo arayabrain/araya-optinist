@@ -118,7 +118,7 @@ const MERGE_ROI = "Merge ROI"
 const PROMOTE_ROI = "Set as Cell ROI"
 const CELL_ROI = "/cell_roi.json"
 // suite2p and the hdf5 wrappers write noncell_roi.json, caiman/lccd/vacant_roi
-// write non_cell_roi.json. all_roi is not offered: no commit path regenerates it.
+// write non_cell_roi.json.
 const PROMOTE_ROI_FILES = ["/noncell_roi.json", "/non_cell_roi.json"]
 
 const isEditableRoiPath = (path?: string | null): path is string =>

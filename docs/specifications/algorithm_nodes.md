@@ -12,7 +12,7 @@ OptiNiSt includes a variety of third-party calcium (Ca<sup>2+</sup>) imaging sof
 
 - **Description:** Motion Correction ([NoRMCorre](https://caiman.readthedocs.io/en/latest/CaImAn_features_and_references.html#normcorre)). The function will perform either rigid or piecewise rigid motion correction depending on the attribute self.pw_rigid and will perform high pass spatial filtering for determining the motion (used in 1p data) if the attribute self.gSig_filt is not None.
 - **Input:** ImageData (Tiff), HDF5
-- **Output:** mc_images (ImageData), meanImg (ImageData: mean of the motion-corrected movie), refImg (ImageData: the template frames were aligned to, high-pass filtered when gSig_filt is set)
+- **Output:** mc_images (ImageData), meanImg (ImageData: mean of the motion-corrected movie), refImg (ImageData: the template frames were aligned to, high-pass filtered when gSig_filt is set), rois (RoiData: masks extracted from the mean image)
 - **Parameters:**
   - **border_nan** [true, false, copy, default: copy]: flag for allowing NaN in the boundaries. True allows NaN, whereas ‘copy’ copies the value of the nearest data point.
   - **g_Sig_filt**　[int or None, default: None]:　 Size of kernel for high-pass spatial filtering in 1P data. If None no spatial filtering is performed.
@@ -37,7 +37,7 @@ OptiNiSt includes a variety of third-party calcium (Ca<sup>2+</sup>) imaging sof
 
 - **Description:** Constrained nonnegative matrix factorization, find ROIs 2P data
 - **Input:**　 Image (Tiff), HDF5
-- **Output:** FluoData (fluorescence, dff), IsCellData, meanImg (ImageData: mean of the input movie)
+- **Output:** FluoData (fluorescence, dff), IsCellData, meanImg (ImageData: mean of the input movie), images (ImageData: local correlation image, scaled to 0-255), all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells)
 - **Parameters:**
   - The defaults follow CaImAn's own 2p demo (`demos/general/params_demo_pipeline.json`: rf 15, stride 6, K 4, tsub 2, p 1, and min_SNR 2, rval_thr 0.85, min_cnn_thr 0.99 under advanced), except do_refit, which the demo runs and the node leaves off.
   - **decay_time** [float, default: 0.4] Length of typical transient in seconds. Dependent on fluorescent indicator dynamics.
@@ -66,7 +66,7 @@ OptiNiSt includes a variety of third-party calcium (Ca<sup>2+</sup>) imaging sof
 
 - **Description:** Constrained nonnegative matrix factorization-endoscope, find ROIs for 1P data.
 - **Input:**　 Image (Tiff), HDF5
-- **Output:** FluoData (fluorescence, dff), IsCellData, meanImg (ImageData: mean of the input movie)
+- **Output:** FluoData (fluorescence, dff), IsCellData, meanImg (ImageData: mean of the input movie), images (ImageData: local correlation image, scaled to 0-255), all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells)
 - **Parameters:**
   - Additional information on CNMF-E can be found on [Inscopix github](https://github.com/inscopix/inscopix-cnmfe?tab=readme-ov-file#algorithm-parameters)
   - The defaults follow CaImAn's own 1p demo (`demos/general/params_demo_pipeline_cnmfE.json`), except rf and stride, which are smaller so a long movie fits in about 5 GB. Under advanced, `use_cnn` is off because CaImAn's CNN classifier is trained on 2p data.
@@ -89,7 +89,7 @@ OptiNiSt includes a variety of third-party calcium (Ca<sup>2+</sup>) imaging sof
 
 - **Description:** Keep union of components found in multiple sessions
 - **Input:**　 Image (Tiff), HDF5
-- **Output:** FluoData (fluorescence, dff), IsCellData, meanImg (ImageData: mean of the input movie)
+- **Output:** FluoData (fluorescence, dff), IsCellData, meanImg (ImageData: mean of the input movie), images (ImageData: local correlation image, scaled to 0-255), cell_roi (RoiData: label image of the cells)
 - **Parameters:** Those of caiman_cnmf without do_refit, use_online and the online parameters, and with rf None (the whole field of view, because patch mode's session registration below grows with components x pixels), tsub 1, and min_SNR 2.5, rval_thr 0.8, min_cnn_thr 0.9 under advanced. In addition:
   - **K**, **ssub**, **p** [default: 4, 1, 1]: as in caiman_cnmf. With rf None, K counts components for each session's whole field of view. At ssub 1 each session's fit needs about 33 bytes x pixels x the session's frames plus about 1 GB: about 14 GB per session for two sessions of 512 x 512 x 1,450 frames. In patch mode CaImAn's session registration holds both sessions' footprints as dense images, about 30 bytes x components per session x pixels: about 12 GB at 512 x 512 with rf 15, stride 6 and K 4, half that with K 2. Bound K when setting rf.
   - n_reg_files
@@ -117,7 +117,7 @@ suite2p 1.1.0. Workflows saved with an earlier OptiNiSt carry suite2p parameter 
   - Everything else is first copied whole into the node directory: several series, RGB pages, ImageJ hyperstacks, OME-TIFFs whose frames are stored out of order, other float types (float64 / float16 TIFFs, float16 HDF5 data), and a file that needs a different TIFF reader from the first file.
   - An input file rewritten or deleted while it is read (for example, uploaded again under the same name) fails the node; run the workflow again.
 - **Input:** Image (Tiff), HDF5
-- **Output:** Suite2pData
+- **Output:** ops (Suite2pData), meanImg (ImageData: mean of the unregistered movie)
 - **Parameters:**
   - **force_sktiff** [bool, default: False]: Whether to use scikit-image for reading in tiffs
   - **batch_size** [int, default: 500]: How many frames are converted to the binary at a time. Registration and extraction have their own batch sizes.
@@ -126,7 +126,7 @@ suite2p 1.1.0. Workflows saved with an earlier OptiNiSt carry suite2p parameter 
 
 - **Description:** Motion correction. suite2p computes its own reference image from `nimg_init` frames and registers the frames of the binary written by suite2p_file_convert (below another registration node, that node's `mc_images`) into `mc_images`, the one copy of the registered movie, which suite2p_roi and ROI editing read. The binary keeps the unregistered frames, so re-running only this node registers the original movie again. The 1P pre-filtering of suite2p 0.10.3 (`1Preg`, `spatial_hp_reg`, `pre_smooth`) was removed upstream; raise `smooth_sigma` and `spatial_taper` for 1P data instead.
 - **Input:** Suite2pData
-- **Output:** ops (Suite2pData), mc_images (ImageData), meanImg (ImageData: mean of the registered movie; suite2p_file_convert's meanImg is the unregistered one), refImg (ImageData: the reference frames were aligned to)
+- **Output:** ops (Suite2pData), mc_images (ImageData), meanImg (ImageData: mean of the registered movie; suite2p_file_convert's meanImg is the unregistered one), refImg (ImageData: the reference frames were aligned to), meanImgE (ImageData: enhanced mean image)
 - **Parameters:**
 
   - **torch_device** [string, default: cpu]: `cpu`, `cuda` or `mps`. Falls back to cpu when the device is unavailable.
@@ -158,7 +158,7 @@ suite2p 1.1.0. Workflows saved with an earlier OptiNiSt carry suite2p parameter 
 
 - **Description:** ROI detection 2P or 1P, signal extraction and cell classification. The frame rate is the NWB setting `imaging_rate`.
 - **Input:** Suite2pData
-- **Output:** Suite2pData, FluoData, IsCellData
+- **Output:** ops (Suite2pData), fluorescence (FluoData), iscell (IsCellData), max_proj (ImageData: maximum projection) and Vcorr (ImageData: correlation map), which cover only the area that suite2p uses for detection, all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells)
 - **Parameters:**
 
   - **tau** [float, default 1.0]: The timescale of the sensor (in seconds). Sets the detection bin size together with the frame rate, and the deconvolution kernel of suite2p_spike_deconv. The kernel is fixed to have this decay and is not fit to the data.
@@ -234,7 +234,7 @@ suite2p 1.1.0. Workflows saved with an earlier OptiNiSt carry suite2p parameter 
 
 - **Description:** Low Computational-cost Cell Detection
 - **Input:** ImageData
-- **Output:** FluoData, IsCellData
+- **Output:** fluorescence (FluoData), iscell (IsCellData), all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells). non_cell_roi is empty until Edit ROI marks a non-cell.
 - **Parameters:**
 
   - **blob_detector:** Initial step that identifies potential cells or "blobs" in each frame of the video.
@@ -757,7 +757,7 @@ suite2p 1.1.0. Workflows saved with an earlier OptiNiSt carry suite2p parameter 
       - processing/optinist/vacant_roi_UNIQUE-ID_all_roi_label_img/data
     - fluorescence
       - processing/ophys/vacant_roi_UNIQUE-ID/Fluorescence/data
-- **Output** FluoData, IscellData
+- **Output:** fluorescence (FluoData), iscell (IscellData), all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells)
 - **Parameters:**
   - **f0_frames** [int (0, f0_frames, Time), default: 100]: Number of frames used to calculate the baseline fluorescence.
   - **f0_percentile** [float (0 <= f0_percentile <= 100), default: 8]: Percentile used for calculating the baseline fluorescence.

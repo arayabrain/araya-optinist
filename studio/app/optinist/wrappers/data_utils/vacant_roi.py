@@ -18,7 +18,13 @@ logger = AppLogger.get_logger()
 
 def vacant_roi(
     mc_images: ImageData, output_dir: str, params: dict = None, **kwargs
-) -> dict(fluorescence=FluoData, iscell=IscellData):
+) -> dict(
+    fluorescence=FluoData,
+    iscell=IscellData,
+    all_roi=RoiData,
+    cell_roi=RoiData,
+    non_cell_roi=RoiData,
+):
     function_id = ExptOutputPathIds(output_dir).function_id
     logger.info("start lccd_detect: %s", function_id)
 

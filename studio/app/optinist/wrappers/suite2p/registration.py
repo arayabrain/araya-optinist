@@ -17,7 +17,13 @@ logger = AppLogger.get_logger()
 
 def suite2p_registration(
     ops: Suite2pData, output_dir: str, params: dict = None, **kwargs
-) -> dict(ops=Suite2pData, mc_images=ImageData, meanImg=ImageData, refImg=ImageData):
+) -> dict(
+    ops=Suite2pData,
+    mc_images=ImageData,
+    meanImg=ImageData,
+    refImg=ImageData,
+    meanImgE=ImageData,
+):
     from suite2p import default_settings, pipeline
     from suite2p.run_s2p import _assign_torch_device
 

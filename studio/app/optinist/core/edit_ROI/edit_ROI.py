@@ -305,9 +305,15 @@ class EditROI:
             )
 
         iscell = info["iscell"].data
+        roi_masks = info["edit_roi_data"].roi_masks
+        if "all_roi" in self.output_info:
+            info["all_roi"] = RoiData(
+                roi_masks.label_image(),
+                output_dir=self.node_dirpath,
+                file_name="all_roi",
+            )
         non_cell_roi_file_name = self.__non_cell_roi_file_name()
         if non_cell_roi_file_name:
-            roi_masks = info["edit_roi_data"].roi_masks
             # Only ROIs the fluorescence output has a record for: a node an
             # older release committed can hold fewer traces than ROIs, and
             # drawing those would offer a click that answers 500.

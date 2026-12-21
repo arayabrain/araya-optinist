@@ -1,4 +1,7 @@
+import ast
+import inspect
 import os
+import textwrap
 from collections import Counter
 
 import pytest
@@ -7,6 +10,18 @@ from studio.app.common.core.snakemake.smk_utils import SmkInternalUtils, SmkUtil
 from studio.app.common.routers import algolist
 from studio.app.common.routers.algolist import NestDictGetter
 from studio.app.common.schemas.algolist import Algo
+from studio.app.optinist.wrappers.caiman.cnmf import caiman_cnmf
+from studio.app.optinist.wrappers.caiman.cnmf_multisession import (
+    caiman_cnmf_multisession,
+)
+from studio.app.optinist.wrappers.caiman.cnmfe import caiman_cnmfe
+from studio.app.optinist.wrappers.caiman.motion_correction import caiman_mc
+from studio.app.optinist.wrappers.data_utils.data_concat import data_concat
+from studio.app.optinist.wrappers.data_utils.vacant_roi import vacant_roi
+from studio.app.optinist.wrappers.lccd.lccd_detection import lccd_detect
+from studio.app.optinist.wrappers.suite2p.file_convert import suite2p_file_convert
+from studio.app.optinist.wrappers.suite2p.registration import suite2p_registration
+from studio.app.optinist.wrappers.suite2p.roi import suite2p_roi
 from studio.app.wrappers import wrapper_dict
 from studio.tests.app.common.loop_probe import Hold, health_while_held
 
@@ -18,6 +33,19 @@ def _collect_algos(nest_dict, algos):
         elif isinstance(value, dict) and "children" in value:
             _collect_algos(value["children"], algos)
     return algos
+
+
+CNMF_RETURNS = [
+    "fluorescence",
+    "dff",
+    "iscell",
+    "meanImg",
+    "images",
+    "all_roi",
+    "cell_roi",
+    "non_cell_roi",
+]
+ROI_NODE_RETURNS = ["fluorescence", "iscell", "all_roi", "cell_roi", "non_cell_roi"]
 
 
 @pytest.mark.parametrize(
@@ -59,14 +87,34 @@ def _collect_algos(nest_dict, algos):
         ("optinist/neural_decoding/svm", ["score"]),
         ("optinist/neural_decoding/lda", ["score"]),
         ("optinist/neural_decoding/glm", ["actual_predicted", "params"]),
-        ("caiman/caiman_mc", ["mc_images", "meanImg", "refImg"]),
-        ("caiman/caiman_cnmf", ["fluorescence", "dff", "iscell", "meanImg"]),
-        ("caiman/caiman_cnmfe", ["fluorescence", "dff", "iscell", "meanImg"]),
-        ("caiman/cnmf_multisession", ["fluorescence", "dff", "iscell", "meanImg"]),
+        ("caiman/caiman_mc", ["mc_images", "meanImg", "refImg", "rois"]),
+        ("caiman/caiman_cnmf", CNMF_RETURNS),
+        ("caiman/caiman_cnmfe", CNMF_RETURNS),
+        (
+            "caiman/cnmf_multisession",
+            ["fluorescence", "dff", "iscell", "meanImg", "images", "cell_roi"],
+        ),
+        ("suite2p/suite2p_file_convert", ["ops", "meanImg"]),
         (
             "suite2p/suite2p_registration",
-            ["ops", "mc_images", "meanImg", "refImg"],
+            ["ops", "mc_images", "meanImg", "refImg", "meanImgE"],
         ),
+        (
+            "suite2p/suite2p_roi",
+            [
+                "ops",
+                "fluorescence",
+                "iscell",
+                "max_proj",
+                "Vcorr",
+                "all_roi",
+                "non_cell_roi",
+                "cell_roi",
+            ],
+        ),
+        ("lccd/lccd_cell_detection", ROI_NODE_RETURNS),
+        ("utils/vacant_roi", ROI_NODE_RETURNS),
+        ("utils/data_concat", ["concatenated_data"]),
     ],
 )
 def test_declared_returns(path, expected_returns):
@@ -74,6 +122,64 @@ def test_declared_returns(path, expected_returns):
 
     assert path in algos
     assert [r.name for r in algos[path].returns] == expected_returns
+
+
+def _returned_keys(func):
+    """The string keys of the dict a wrapper returns, read from its source."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    returned = {
+        node.value.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
+    }
+    keys = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Subscript):
+                name, key = target.value, target.slice
+                if isinstance(key, ast.Constant):
+                    keys |= (
+                        {key.value} if getattr(name, "id", "") in returned else set()
+                    )
+            elif getattr(target, "id", "") in returned and isinstance(
+                node.value, ast.Dict
+            ):
+                keys |= {
+                    k.value for k in node.value.keys if isinstance(k, ast.Constant)
+                }
+    assert keys, f"no returned dict found in {func.__name__}"
+    return keys
+
+
+# hidden: Edit ROI state, a dff Edit ROI cannot recompute, a conditional std
+@pytest.mark.parametrize(
+    "func, hidden",
+    [
+        (suite2p_file_convert, set()),
+        (suite2p_registration, set()),
+        (suite2p_roi, {"edit_roi_data"}),
+        (caiman_mc, set()),
+        (caiman_cnmf, {"edit_roi_data"}),
+        (caiman_cnmf_multisession, {"edit_roi_data"}),
+        (lccd_detect, {"edit_roi_data", "dff"}),
+        (vacant_roi, {"edit_roi_data"}),
+        (data_concat, {"concatenated_std"}),
+    ],
+)
+def test_a_pipeline_node_declares_what_it_returns(func, hidden):
+    declared = set(inspect.signature(func).return_annotation)
+
+    assert declared == _returned_keys(func) - {"nwbfile"} - hidden
+
+
+def test_cnmfe_declares_what_cnmf_does():
+    # caiman_cnmfe returns caiman_cnmf's dict as it is
+    assert (
+        inspect.signature(caiman_cnmfe).return_annotation
+        == inspect.signature(caiman_cnmf).return_annotation
+    )
 
 
 def test_cell_grouping_is_removed():

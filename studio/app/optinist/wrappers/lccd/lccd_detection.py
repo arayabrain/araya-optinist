@@ -180,7 +180,13 @@ def validate_params(params, video_shape):
 
 def lccd_detect(
     mc_images: ImageData, output_dir: str, params: dict = None, **kwargs
-) -> dict(fluorescence=FluoData, iscell=IscellData):
+) -> dict(
+    fluorescence=FluoData,
+    iscell=IscellData,
+    all_roi=RoiData,
+    cell_roi=RoiData,
+    non_cell_roi=RoiData,
+):
     from studio.app.optinist.wrappers.data_utils.vacant_roi import movie_shape
 
     function_id = ExptOutputPathIds(output_dir).function_id
