@@ -15,7 +15,7 @@ logger = AppLogger.get_logger()
 
 def suite2p_file_convert(
     image: ImageData, output_dir: str, params: dict = None, **kwargs
-) -> dict(ops=Suite2pData, meanImg=ImageData):
+) -> dict(ops=Suite2pData):
     from suite2p import default_db, default_settings, io
     from suite2p.io.tiff import open_tiff, use_sktiff_reader
 

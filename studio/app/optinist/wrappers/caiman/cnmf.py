@@ -513,16 +513,7 @@ def caiman_dff(estimates, rows, n_frames, frames_window):
 
 def caiman_cnmf(
     images: ImageData, output_dir: str, params: dict = None, **kwargs
-) -> dict(
-    fluorescence=FluoData,
-    dff=FluoData,
-    iscell=IscellData,
-    meanImg=ImageData,
-    images=ImageData,
-    all_roi=RoiData,
-    cell_roi=RoiData,
-    non_cell_roi=RoiData,
-):
+) -> dict(fluorescence=FluoData, dff=FluoData, iscell=IscellData, meanImg=ImageData):
     from caiman.source_extraction.cnmf import cnmf, online_cnmf
     from caiman.source_extraction.cnmf.params import CNMFParams
 

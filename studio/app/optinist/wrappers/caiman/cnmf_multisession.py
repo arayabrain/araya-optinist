@@ -120,14 +120,7 @@ def union_footprints(spatial, assignments):
 
 def caiman_cnmf_multisession(
     images: ImageData, output_dir: str, params: dict = None, **kwargs
-) -> dict(
-    fluorescence=FluoData,
-    dff=FluoData,
-    iscell=IscellData,
-    meanImg=ImageData,
-    images=ImageData,
-    cell_roi=RoiData,
-):
+) -> dict(fluorescence=FluoData, dff=FluoData, iscell=IscellData, meanImg=ImageData):
     from caiman.base.rois import register_multisession
     from caiman.source_extraction.cnmf import cnmf
     from caiman.source_extraction.cnmf.params import CNMFParams

@@ -17,11 +17,7 @@ import {
 
 import { AlgorithmInfo } from "api/algolist/AlgoList"
 import { DialogContext } from "components/Workspace/FlowChart/Dialog/DialogContext"
-import {
-  handleHeight,
-  handleTop,
-  toHandleId,
-} from "components/Workspace/FlowChart/FlowChartNode/FlowChartUtils"
+import { toHandleId } from "components/Workspace/FlowChart/FlowChartNode/FlowChartUtils"
 import { useHandleColor } from "components/Workspace/FlowChart/FlowChartNode/HandleColorHook"
 import { NodeContainer } from "components/Workspace/FlowChart/FlowChartNode/NodeContainer"
 import { HANDLE_STYLE } from "const/flowchart"
@@ -272,13 +268,7 @@ const AlgoReturns = memo(function AlgoReturns({
       {algoReturns != null ? (
         algoReturns?.map((algoInfo, i) => {
           return (
-            <ReturnHandle
-              key={i}
-              algoInfo={algoInfo}
-              i={i}
-              count={algoReturns.length}
-              nodeId={nodeId}
-            />
+            <ReturnHandle key={i} algoInfo={algoInfo} i={i} nodeId={nodeId} />
           )
         })
       ) : (
@@ -366,12 +356,11 @@ const ArgHandle = memo(function ArgHandle({
   )
 })
 
-const ReturnHandle = memo(function ReturnHandle({
+const ReturnHandle = memo<HandleProps>(function ReturnHandle({
   algoInfo: { name, type },
   nodeId,
   i,
-  count,
-}: HandleProps & { count: number }) {
+}: HandleProps) {
   const color = useHandleColor(type)
   const id = toHandleId(nodeId, name, type)
   const [isHover, setHover] = useState(false)
@@ -386,8 +375,7 @@ const ReturnHandle = memo(function ReturnHandle({
       style={{
         ...HANDLE_STYLE,
         background: color,
-        top: handleTop(i, count),
-        height: handleHeight(count),
+        top: i * 25 + 15,
       }}
     >
       <Tooltip

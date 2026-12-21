@@ -2,8 +2,6 @@ import { describe, expect, test } from "@jest/globals"
 
 import {
   findDatasetShape,
-  handleHeight,
-  handleTop,
   handleTypeForRank,
   isRankCompatible,
   isConnectionValid,
@@ -126,29 +124,5 @@ describe("isConnectionValid with a structured source", () => {
       isConnectionValid(conn("SpikingActivityData", "FluoData"), state),
     ).toBe(true)
     expect(isConnectionValid(conn("FluoData", "BaseData"), state)).toBe(true)
-  })
-})
-
-describe("output handle layout", () => {
-  const NODE_HEIGHT = 140
-  const bottom = (i: number, count: number) =>
-    handleTop(i, count) +
-    ((parseFloat(handleHeight(count)) / 100) * NODE_HEIGHT) / 2
-
-  test("up to 5 handles keep the 25px pitch and 13% height", () => {
-    for (let count = 1; count <= 5; count++) {
-      expect(handleHeight(count)).toBe("13%")
-      for (let i = 0; i < count; i++) {
-        expect(handleTop(i, count)).toBe(i * 25 + 15)
-      }
-    }
-  })
-
-  test.each([6, 8, 12])("%i handles stay inside the node", (count) => {
-    expect(bottom(count - 1, count)).toBeLessThanOrEqual(NODE_HEIGHT)
-    // neighbours do not overlap
-    expect(handleTop(1, count) - handleTop(0, count)).toBeGreaterThanOrEqual(
-      (parseFloat(handleHeight(count)) / 100) * NODE_HEIGHT,
-    )
   })
 })

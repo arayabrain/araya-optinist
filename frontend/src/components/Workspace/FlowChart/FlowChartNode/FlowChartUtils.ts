@@ -1,7 +1,6 @@
 import { Connection } from "reactflow"
 
 import { TreeNodeType } from "components/Workspace/FlowChart/FlowChartNode/StructuredFileTree"
-import { ALGO_NODE_STYLE } from "const/flowchart"
 import {
   isHDF5InputNode,
   isMatlabInputNode,
@@ -9,28 +8,6 @@ import {
 import { RootState } from "store/store"
 
 export const STRUCTURED_HANDLE_TYPES = ["HDF5Data", "MatlabData"]
-
-// Up to 5 handles keep the 25px pitch; more share the node's height.
-const FIRST_HANDLE_TOP = 15
-const LAST_HANDLE_TOP = (ALGO_NODE_STYLE.height as number) - 20
-
-function handlePitch(count: number) {
-  return Math.min(
-    25,
-    (LAST_HANDLE_TOP - FIRST_HANDLE_TOP) / Math.max(count - 1, 1),
-  )
-}
-
-export function handleTop(i: number, count: number) {
-  return FIRST_HANDLE_TOP + i * handlePitch(count)
-}
-
-export function handleHeight(count: number) {
-  const gap = 2
-  const percent =
-    ((handlePitch(count) - gap) / (ALGO_NODE_STYLE.height as number)) * 100
-  return `${Math.min(13, percent)}%`
-}
 
 export function toHandleId(nodeId: string, name: string, type: string) {
   return `${nodeId}--${name}--${type}`

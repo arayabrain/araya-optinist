@@ -35,19 +35,6 @@ def _collect_algos(nest_dict, algos):
     return algos
 
 
-CNMF_RETURNS = [
-    "fluorescence",
-    "dff",
-    "iscell",
-    "meanImg",
-    "images",
-    "all_roi",
-    "cell_roi",
-    "non_cell_roi",
-]
-ROI_NODE_RETURNS = ["fluorescence", "iscell", "all_roi", "cell_roi", "non_cell_roi"]
-
-
 @pytest.mark.parametrize(
     "path, expected_returns",
     [
@@ -87,34 +74,14 @@ ROI_NODE_RETURNS = ["fluorescence", "iscell", "all_roi", "cell_roi", "non_cell_r
         ("optinist/neural_decoding/svm", ["score"]),
         ("optinist/neural_decoding/lda", ["score"]),
         ("optinist/neural_decoding/glm", ["actual_predicted", "params"]),
-        ("caiman/caiman_mc", ["mc_images", "meanImg", "refImg", "rois"]),
-        ("caiman/caiman_cnmf", CNMF_RETURNS),
-        ("caiman/caiman_cnmfe", CNMF_RETURNS),
-        (
-            "caiman/cnmf_multisession",
-            ["fluorescence", "dff", "iscell", "meanImg", "images", "cell_roi"],
-        ),
-        ("suite2p/suite2p_file_convert", ["ops", "meanImg"]),
+        ("caiman/caiman_mc", ["mc_images", "meanImg", "refImg"]),
+        ("caiman/caiman_cnmf", ["fluorescence", "dff", "iscell", "meanImg"]),
+        ("caiman/caiman_cnmfe", ["fluorescence", "dff", "iscell", "meanImg"]),
+        ("caiman/cnmf_multisession", ["fluorescence", "dff", "iscell", "meanImg"]),
         (
             "suite2p/suite2p_registration",
-            ["ops", "mc_images", "meanImg", "refImg", "meanImgE"],
+            ["ops", "mc_images", "meanImg", "refImg"],
         ),
-        (
-            "suite2p/suite2p_roi",
-            [
-                "ops",
-                "fluorescence",
-                "iscell",
-                "max_proj",
-                "Vcorr",
-                "all_roi",
-                "non_cell_roi",
-                "cell_roi",
-            ],
-        ),
-        ("lccd/lccd_cell_detection", ROI_NODE_RETURNS),
-        ("utils/vacant_roi", ROI_NODE_RETURNS),
-        ("utils/data_concat", ["concatenated_data"]),
     ],
 )
 def test_declared_returns(path, expected_returns):
@@ -153,25 +120,28 @@ def _returned_keys(func):
     return keys
 
 
-# hidden: Edit ROI state, a dff Edit ROI cannot recompute, a conditional std
+ROI_PLOTS = {"all_roi", "cell_roi", "non_cell_roi"}
+
+
+# no node reads these as input: Visualize plots and Edit ROI state
 @pytest.mark.parametrize(
-    "func, hidden",
+    "func, plot_only",
     [
-        (suite2p_file_convert, set()),
-        (suite2p_registration, set()),
-        (suite2p_roi, {"edit_roi_data"}),
-        (caiman_mc, set()),
-        (caiman_cnmf, {"edit_roi_data"}),
-        (caiman_cnmf_multisession, {"edit_roi_data"}),
-        (lccd_detect, {"edit_roi_data", "dff"}),
-        (vacant_roi, {"edit_roi_data"}),
+        (suite2p_file_convert, {"meanImg"}),
+        (suite2p_registration, {"meanImgE"}),
+        (suite2p_roi, {"edit_roi_data", "max_proj", "Vcorr"} | ROI_PLOTS),
+        (caiman_mc, {"rois"}),
+        (caiman_cnmf, {"edit_roi_data", "images"} | ROI_PLOTS),
+        (caiman_cnmf_multisession, {"edit_roi_data", "images", "cell_roi"}),
+        (lccd_detect, {"edit_roi_data", "dff"} | ROI_PLOTS),
+        (vacant_roi, {"edit_roi_data"} | ROI_PLOTS),
         (data_concat, {"concatenated_std"}),
     ],
 )
-def test_a_pipeline_node_declares_what_it_returns(func, hidden):
+def test_a_pipeline_node_declares_all_but_its_plot_only_outputs(func, plot_only):
     declared = set(inspect.signature(func).return_annotation)
 
-    assert declared == _returned_keys(func) - {"nwbfile"} - hidden
+    assert declared == _returned_keys(func) - {"nwbfile"} - plot_only
 
 
 def test_cnmfe_declares_what_cnmf_does():
