@@ -383,6 +383,12 @@ class EditROI:
 
         # a commit that failed before publishing may have written the edit's
         # JSON outputs; put the committed ones back
+        if "all_roi" in self.output_info:
+            self.output_info["all_roi"] = RoiData(
+                self.data.roi_masks.label_image(),
+                output_dir=self.node_dirpath,
+                file_name="all_roi",
+            )
         for v in self.output_info.values():
             if isinstance(v, BaseData):
                 v.save_json(self.node_dirpath)

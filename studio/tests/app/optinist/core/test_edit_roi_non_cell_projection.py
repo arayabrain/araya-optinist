@@ -122,9 +122,7 @@ async def test_commit_regenerates_non_cell_roi_from_current_iscell(node_dirpath)
     assert drawn_ids(node_dirpath, "cell_roi") == [0]
 
 
-@pytest.mark.asyncio
-async def test_commit_redraws_all_roi_with_a_merged_roi(node_dirpath):
-    file_path = build_node(node_dirpath, [CellType.ROI] * NUM_ROI)
+def add_all_roi(node_dirpath):
     pickle_path = f"{node_dirpath}/vacant_roi.pkl"
     info = PickleReader.read(pickle_path)
     info["all_roi"] = RoiData(
@@ -134,6 +132,12 @@ async def test_commit_redraws_all_roi_with_a_merged_roi(node_dirpath):
     )
     PickleWriter.write(pickle_path=pickle_path, info=info)
 
+
+@pytest.mark.asyncio
+async def test_commit_redraws_all_roi_with_a_merged_roi(node_dirpath):
+    file_path = build_node(node_dirpath, [CellType.ROI] * NUM_ROI)
+    add_all_roi(node_dirpath)
+
     EditROI(file_path=file_path).merge([0, 1])
     await EditROI(file_path=file_path).commit()
 
@@ -141,6 +145,25 @@ async def test_commit_redraws_all_roi_with_a_merged_roi(node_dirpath):
     assert drawn_ids(node_dirpath, "all_roi") == [2, 3]
     committed = EditROI(file_path=file_path).output_info["all_roi"].data
     assert sorted(set(committed[~np.isnan(committed)])) == [2, 3]
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_a_failed_commit_restores_all_roi(node_dirpath, monkeypatch):
+    file_path = build_node(node_dirpath, [CellType.ROI] * NUM_ROI)
+    add_all_roi(node_dirpath)
+    EditROI(file_path=file_path).merge([0, 1])
+
+    def fail(cls, *args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Runner, "save_all_nwb", classmethod(fail))
+    with pytest.raises(OSError):
+        await EditROI(file_path=file_path).commit()
+    assert drawn_ids(node_dirpath, "all_roi") == [2, 3]
+
+    EditROI(file_path=file_path).cancel()
+
+    assert drawn_ids(node_dirpath, "all_roi") == [0, 1, 2]
 
 
 @pytest.mark.asyncio

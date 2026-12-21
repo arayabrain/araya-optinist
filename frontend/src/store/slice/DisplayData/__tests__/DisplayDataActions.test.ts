@@ -7,6 +7,7 @@ import {
   addRoiApi,
   commitRoiApi,
   deleteRoiApi,
+  getRoiDataApi,
   getStatusRoi,
   getStructuredDataApi,
   getTimeSeriesAllDataApi,
@@ -20,6 +21,7 @@ import {
   deleteRoi,
   EDIT_ROI_LOCKED_MESSAGE,
   getEditRoiErrorMessage,
+  getRoiData,
   getStatus,
   getStructuredData,
   getTimeSeriesAllData,
@@ -655,6 +657,23 @@ describe("getTimeSeriesDataByIdOnce", () => {
 })
 
 describe("commitRoi", () => {
+  it("reloads the other ROI images of the committed node", async () => {
+    jest.mocked(getRoiDataApi).mockResolvedValue({ data: [[[0]]] } as never)
+    jest.mocked(commitRoiApi).mockResolvedValue(true)
+    const store = configureStore({ reducer: { displayData: reducer } })
+    const paths = ["/n/cell_roi.json", "/n/all_roi.json", "/m/all_roi.json"]
+    for (const path of paths) {
+      await store.dispatch(getRoiData({ path, workspaceId: 1 }))
+    }
+    jest.mocked(getRoiDataApi).mockClear()
+
+    await store.dispatch(commitRoi({ path: paths[0], workspaceId: 1 }))
+
+    expect(jest.mocked(getRoiDataApi).mock.calls.map((c) => c[0])).toEqual([
+      "/n/all_roi.json",
+    ])
+  })
+
   it("rejects with the server's reason when the movie is unavailable", async () => {
     const detail =
       "The movie this node read is missing (mc_images.tif). Run the workflow again"

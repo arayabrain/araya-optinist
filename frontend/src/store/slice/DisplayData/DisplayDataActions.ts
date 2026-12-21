@@ -423,7 +423,8 @@ export const promoteRoi = createAsyncThunk<
 
 export const commitRoi = createAsyncThunk<
   boolean,
-  { path: string; workspaceId: number }
+  { path: string; workspaceId: number },
+  { state: { displayData: DisplayData } }
 >(
   `${DISPLAY_DATA_SLICE_NAME}/commitRoi`,
   async ({ path, workspaceId }, thunkAPI) => {
@@ -431,6 +432,11 @@ export const commitRoi = createAsyncThunk<
     try {
       const response = await commitRoiApi(path, workspaceId)
       dispatch(getStatus({ path, workspaceId }))
+      // the commit redraws every ROI image of the node; the caller reloads `path`
+      const nodeDir = path.slice(0, path.lastIndexOf("/") + 1)
+      Object.keys(thunkAPI.getState().displayData.roi)
+        .filter((other) => other !== path && other.startsWith(nodeDir))
+        .forEach((other) => dispatch(getRoiData({ path: other, workspaceId })))
       return response
     } catch (e) {
       return thunkAPI.rejectWithValue(extractErrorPayload(e))
