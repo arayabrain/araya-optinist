@@ -358,7 +358,8 @@ test.describe("Free plan state", () => {
     }
 
     const pm = await (await card).json()
-    if (pm?.type === "card") {
+    if (pm) {
+      expect(["card", "link"]).toContain(pm.type)
       const brands: Record<string, string> = {
         visa: "Visa",
         mastercard: "Mastercard",
@@ -368,19 +369,29 @@ test.describe("Free plan state", () => {
         diners: "Diners Club",
         unionpay: "UnionPay",
       }
-      const name = brands[pm.brand.toLowerCase()] ?? pm.brand
-      await expect(
-        page.getByText(`${name} ••••••${pm.last4}`, { exact: true }),
-      ).toBeVisible({ timeout: 30_000 })
+      const name =
+        pm.type === "link"
+          ? "Stripe Link"
+          : (brands[pm.brand.toLowerCase()] ?? pm.brand)
+      const text =
+        pm.type === "link"
+          ? `Stripe Link${pm.email ? ` (${pm.email})` : ""}`
+          : `${name} ••••••${pm.last4}`
+      await expect(page.getByText(text, { exact: true })).toBeVisible({
+        timeout: 30_000,
+      })
       const logo = page.locator(`img[alt="${name}"]`)
-      await expect(logo).toHaveAttribute(
-        "src",
-        new RegExp(`/card-brands/(?!default)`),
-      )
       await expect
-        .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
-        .toBeGreaterThan(0)
-    } else if (!pm) {
+        .poll(() =>
+          logo.evaluate(
+            (img: HTMLImageElement) =>
+              img.complete &&
+              img.naturalWidth > 0 &&
+              /\/card-brands\/(?!default)/.test(img.currentSrc),
+          ),
+        )
+        .toBe(true)
+    } else {
       await expect(
         page.getByText("No payment method on file", { exact: true }),
       ).toBeVisible({ timeout: 30_000 })

@@ -83,14 +83,12 @@ whether anyone has finished arguing the row, not how much of it is automated:
 | **Decided** | The Notes cell carries an `Adjudicated`, `Re-graded` or `CONFIRMED-IMPOSSIBLE` line   | Somebody read the row, attempted it and retired it. The argument is in that row's own Notes cell.  |
 
 A `FULL` row is neither: it is done. Which rows of a sheet are decided, and under
-which cause, is in that sheet's own **Notes** section below. Three of the six
-causes occur in these sheets:
+which cause, is in that sheet's own **Notes** section below. One of the six
+causes occurs in these sheets:
 
 | Cause                        | Why no lane can close it                                                                                                                                                                                                            |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CAPTCHA-gated                | The stimulus is a fresh hosted-checkout submit, which is CAPTCHA-gated (system sheet 02 row 231 is the confirmed-impossible anchor). The invariants each row checked are asserted continuously instead by the `18-stripe-audit` lane |
-| Third-party surface          | The field, its validation and its rendering belong to Stripe's own hosted page or dashboard, so a test would assert Stripe's UI rather than ours                                                                                     |
-| State the app cannot produce | No API or setup path reaches the state, or the paint has no deterministic window to assert in                                                                                                                                       |
 
 The full six-cause vocabulary, and the backlog script that re-derives all of
 this, are in [`SYSTEM_TEST_COVERAGE.md`](SYSTEM_TEST_COVERAGE.md).
@@ -117,7 +115,7 @@ than adjusting a total by hand.
 | 11 AWS Monitoring            | 11      | 11        | 0      |
 | **Total**                    | **146** | **145**   | **1**  |
 
-25 rows here cite an `@slow` e2e test: sheet 03's
+25 rows here cite an `@slow` e2e test that needs a real workflow run: sheet 03's
 BT-304..306 (the tutorial runs, `WF-04`..`WF-06`), BT-509 (`REC-07`, the NWB
 download), BT-403 (`VIS-02`, the ROI overlay), BT-406 (`DV-12`), BT-407
 (`VIS-05`/`VIS-06`, Edit ROI) and the whole of
@@ -126,6 +124,9 @@ which only the weekly `e2e.yml` sets; dispatch it against a branch with `gh work
 The common cause is one real workflow run: the sample data ships input files and
 workflow YAML but no computed node outputs, and only success records reach the
 dataview.
+
+BT-606, BT-807 and BT-909 also need `RUN_SLOW=1`. They cite PREM-09, which is
+`@slow` but runs no workflow: it queries the deployed RDS over SSM.
 
 The one `Manual` row is sheet 09's `BT-904`, decided as
 CONFIRMED-IMPOSSIBLE; see that sheet's Notes below.
