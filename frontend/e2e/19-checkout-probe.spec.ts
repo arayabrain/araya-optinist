@@ -6,6 +6,7 @@ import {
   firebaseAdminSkipReason,
   forceEmailVerified,
   freeStorageState,
+  isLiveTarget,
   isLocalBaseUrl,
   login,
   runSql,
@@ -25,16 +26,19 @@ import {
 // Opt-in because it writes to the environment's Stripe account: each run mints
 // a Checkout Session (expires in 24h, no charge), and the first run for a given
 // user also creates that user's Stripe customer - exactly what their first
-// Upgrade click would create. Test mode only, and guarded to the development
-// environment. No card is entered here, so no payment is ever attempted and no
-// subscription row is written; the account stays free, which is what the
-// abandon assertions below check.
+// Upgrade click would create. Guarded to the development environment and its
+// test mode, except that RUN_CHECKOUT_PROBE_PROD=1 also lets CHECKOUT-02 run on
+// production, where it mints a live-mode session the same way. No card is
+// entered here, so no payment is ever attempted and no subscription row is
+// written; the account stays free, which is what the abandon assertions below
+// check.
 
 const RUN_CHECKOUT_PROBE = process.env.RUN_CHECKOUT_PROBE === "1"
+const RUN_CHECKOUT_PROBE_PROD = process.env.RUN_CHECKOUT_PROBE_PROD === "1"
 const PREMIUM_PLAN_ID = 2
 const REQUEST_TIMEOUT_MS = 30_000
 
-function skipUnlessOptedIn(rows: string) {
+function skipUnlessOptedIn(rows: string, prodAllowed = false) {
   skipWithoutCreds()
   test.skip(
     !RUN_CHECKOUT_PROBE,
@@ -44,7 +48,15 @@ function skipUnlessOptedIn(rows: string) {
     isLocalBaseUrl(),
     `rows ${rows}: needs a deployed environment with real Stripe keys; BASE_URL is local`,
   )
-  // This lane creates objects in a Stripe account. Never point it at production.
+  // Production only for a test that opts in, needs no SQL and never pays
+  if (prodAllowed && RUN_CHECKOUT_PROBE_PROD && isLiveTarget()) {
+    expect(test.info().project.retries, "run this lane with --retries 0").toBe(
+      0,
+    )
+    return
+  }
+  // This lane creates objects in a Stripe account. Never point it at production
+  // without RUN_CHECKOUT_PROBE_PROD=1.
   expect(
     process.env.BASE_URL || "",
     "this lane only runs against the development environment",
@@ -160,7 +172,7 @@ test.describe("Real Stripe checkout hand-off", () => {
   test("CHECKOUT-02 - the hosted page renders its payment form", async ({
     page,
   }) => {
-    skipUnlessOptedIn("BT-902")
+    skipUnlessOptedIn("BT-902 / BT-903", true)
 
     const { api, headers } = await apiLogin()
     let url: string
@@ -193,13 +205,26 @@ test.describe("Real Stripe checkout hand-off", () => {
       "#payment-numberInput",
       "#payment-expiryInput",
       "#payment-cvcInput",
-      "#billingAddress-nameInput",
-      "#billingAddress-postalCodeInput",
     ]) {
       await expect(
         form!.locator(field),
         `hosted form field ${field}`,
       ).toBeVisible({ timeout: 30_000 })
+    }
+    // The backend always passes a Stripe customer, so Stripe locks the email to it
+    const email = form!.locator("#linkAuthentication-emailInput")
+    await expect(email, "the customer's email").toHaveValue(FREE_USER.email)
+    await expect(email, "the customer's email").toBeDisabled()
+    // A customer with a saved address gets it as a summary instead of inputs
+    const name = form!.locator("#billingAddress-nameInput")
+    const savedAddress = form!
+      .getByRole("group", { name: "Billing details" })
+      .getByRole("button", { name: "Change" })
+    await expect(name.or(savedAddress), "billing address").toBeVisible()
+    if (await name.isVisible()) {
+      await expect(
+        form!.locator("#billingAddress-postalCodeInput"),
+      ).toBeVisible()
     }
     const pay = form!.locator('[data-testid="payment-form-submit-button"]')
     await expect(pay, "the Pay button").toBeVisible()
@@ -213,8 +238,9 @@ test.describe("Real Stripe checkout hand-off", () => {
     await expect(body).toContainText("JCT (10%)")
     await expect(body).toContainText("$2.00")
     await expect(body).toContainText("$22.00")
-    // Test mode must be visible on the page we are driving.
-    await expect(body).toContainText("Sandbox")
+    // Stripe marks every test-mode page "Sandbox"
+    if (isLiveTarget()) await expect(body).not.toContainText("Sandbox")
+    else await expect(body).toContainText("Sandbox")
   })
 
   // Back has to land somewhere real, so this one needs the saved session; the
