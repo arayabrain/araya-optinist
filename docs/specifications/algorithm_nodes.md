@@ -4,7 +4,7 @@ Algorithm Nodes
 
 OptiNiSt includes a variety of third-party calcium (Ca<sup>2+</sup>) imaging software packages for processing video data and extracting cell ROI information. OptiNiSt also includes a selection of data analysis tools. Each step of data processing and analysis are contained within a Node, which can be mixed-and-matched. Here we summarise the usage and requirements of each node.
 
-An output marked "Plot only" shows in the Visualize screen but has no output handle, because no node reads it as input.
+An output marked "Plot only" shows in the Visualize screen but has no output handle: no node uses it as input today.
 
 #### Data Processing
 
@@ -236,7 +236,7 @@ suite2p 1.1.0. Workflows saved with an earlier OptiNiSt carry suite2p parameter 
 
 - **Description:** Low Computational-cost Cell Detection
 - **Input:** ImageData
-- **Output:** fluorescence (FluoData), iscell (IsCellData). Plot only: all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells). non_cell_roi is empty until Edit ROI marks a non-cell.
+- **Output:** fluorescence (FluoData), iscell (IsCellData). Plot only: dff (FluoData: an Edit ROI commit does not resize it, so after an add or merge its rows no longer match iscell), all_roi, cell_roi and non_cell_roi (RoiData: label images of every ROI, the cells and the non-cells). non_cell_roi is empty until Edit ROI marks a non-cell or a filter excludes an ROI.
 - **Parameters:**
 
   - **blob_detector:** Initial step that identifies potential cells or "blobs" in each frame of the video.

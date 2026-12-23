@@ -123,7 +123,7 @@ def _returned_keys(func):
 ROI_PLOTS = {"all_roi", "cell_roi", "non_cell_roi"}
 
 
-# no node reads these as input: Visualize plots and Edit ROI state
+# no node uses these as input today: Visualize plots and Edit ROI state
 @pytest.mark.parametrize(
     "func, plot_only",
     [
@@ -133,6 +133,7 @@ ROI_PLOTS = {"all_roi", "cell_roi", "non_cell_roi"}
         (caiman_mc, {"rois"}),
         (caiman_cnmf, {"edit_roi_data", "images"} | ROI_PLOTS),
         (caiman_cnmf_multisession, {"edit_roi_data", "images", "cell_roi"}),
+        # dff could feed analysis nodes, but an Edit ROI commit does not resize it
         (lccd_detect, {"edit_roi_data", "dff"} | ROI_PLOTS),
         (vacant_roi, {"edit_roi_data"} | ROI_PLOTS),
         (data_concat, {"concatenated_std"}),

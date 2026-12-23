@@ -122,11 +122,11 @@ async def test_commit_regenerates_non_cell_roi_from_current_iscell(node_dirpath)
     assert drawn_ids(node_dirpath, "cell_roi") == [0]
 
 
-def add_all_roi(node_dirpath):
-    pickle_path = f"{node_dirpath}/vacant_roi.pkl"
+def add_all_roi(node_dirpath, algo="vacant_roi", rows=None):
+    pickle_path = f"{node_dirpath}/{algo}.pkl"
     info = PickleReader.read(pickle_path)
     info["all_roi"] = RoiData(
-        info["edit_roi_data"].roi_masks.label_image(),
+        info["edit_roi_data"].roi_masks.label_image(rows),
         output_dir=node_dirpath,
         file_name="all_roi",
     )
@@ -317,13 +317,21 @@ async def test_a_suite2p_node_draws_only_rows_with_a_fluorescence_record(
     # vacant_roi's commit fills a missing trace, suite2p's keeps ops["F"] as it
     # is, so a suite2p node is where rows without a trace survive a commit
     file_path = build_suite2p_node(node_dirpath)
+    suite2p_dirpath = os.path.dirname(file_path)
+    add_all_roi(suite2p_dirpath, "suite2p_roi", rows=[0, 1])
 
     # the traceless row stays a non-cell: deleted, it would be dropped as a
     # pending row before the commit draws anything
     EditROI(file_path=file_path).delete([0, 1])
     await EditROI(file_path=file_path).commit()
 
-    assert drawn_ids(os.path.dirname(file_path), "non_cell_roi") == [0, 1]
+    assert drawn_ids(suite2p_dirpath, "non_cell_roi") == [0, 1]
+    assert drawn_ids(suite2p_dirpath, "all_roi") == [0, 1]
+
+    EditROI(file_path=file_path).delete([0])
+    EditROI(file_path=file_path).cancel()
+
+    assert drawn_ids(suite2p_dirpath, "all_roi") == [0, 1]
 
 
 @pytest.mark.asyncio
