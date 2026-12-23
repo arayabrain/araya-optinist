@@ -305,13 +305,19 @@ class EditROI:
             )
 
         iscell = info["iscell"].data
+        roi_masks = info["edit_roi_data"].roi_masks
+        # Only ROIs the fluorescence output has a record for: a node an
+        # older release committed can hold fewer traces than ROIs, and
+        # drawing those would offer a click that answers 500.
+        has_trace = np.arange(len(roi_masks)) < len(info["fluorescence"].data)
+        if "all_roi" in self.output_info:
+            info["all_roi"] = RoiData(
+                roi_masks.label_image(has_trace),
+                output_dir=self.node_dirpath,
+                file_name="all_roi",
+            )
         non_cell_roi_file_name = self.__non_cell_roi_file_name()
         if non_cell_roi_file_name:
-            roi_masks = info["edit_roi_data"].roi_masks
-            # Only ROIs the fluorescence output has a record for: a node an
-            # older release committed can hold fewer traces than ROIs, and
-            # drawing those would offer a click that answers 500.
-            has_trace = np.arange(len(roi_masks)) < len(info["fluorescence"].data)
             info["non_cell_roi"] = RoiData(
                 roi_masks.label_image((iscell == CellType.NON_ROI) & has_trace),
                 output_dir=self.node_dirpath,
@@ -377,6 +383,13 @@ class EditROI:
 
         # a commit that failed before publishing may have written the edit's
         # JSON outputs; put the committed ones back
+        if "all_roi" in self.output_info:
+            committed = self.data.roi_masks
+            self.output_info["all_roi"] = RoiData(
+                committed.label_image(np.arange(len(committed)) < original_num_cell),
+                output_dir=self.node_dirpath,
+                file_name="all_roi",
+            )
         for v in self.output_info.values():
             if isinstance(v, BaseData):
                 v.save_json(self.node_dirpath)

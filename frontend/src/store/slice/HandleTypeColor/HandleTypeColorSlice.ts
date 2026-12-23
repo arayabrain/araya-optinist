@@ -13,6 +13,7 @@ const initialState: HandleTypeColor = {
   colorMap: {
     ImageData: MuiColors.red[500],
     IscellData: MuiColors.indigo[500],
+    RoiData: MuiColors.teal[500],
     TimeSeriesData: MuiColors.yellow[500],
     Suite2pData: MuiColors.green[500],
     FluoData: MuiColors.orange[500],

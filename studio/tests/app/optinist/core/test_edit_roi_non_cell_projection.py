@@ -10,11 +10,17 @@ from studio.app.common.core.rules.runner import Runner
 from studio.app.common.core.storage.remote_storage_controller import (
     RemoteStorageController,
 )
-from studio.app.common.core.utils.pickle_handler import PickleWriter
+from studio.app.common.core.utils.pickle_handler import PickleReader, PickleWriter
 from studio.app.dir_path import DIRPATH
 from studio.app.optinist.core.edit_ROI.edit_ROI import CellType, EditROI
 from studio.app.optinist.core.nwb.nwb import NWBDATASET
-from studio.app.optinist.dataclass import EditRoiData, FluoData, IscellData, Suite2pData
+from studio.app.optinist.dataclass import (
+    EditRoiData,
+    FluoData,
+    IscellData,
+    RoiData,
+    Suite2pData,
+)
 from studio.app.optinist.dataclass.roi import RoiMasks
 
 # non_cell_roi is rebuilt on every commit, for all four wrappers and all four
@@ -114,6 +120,50 @@ async def test_commit_regenerates_non_cell_roi_from_current_iscell(node_dirpath)
     # kept whatever the detection node first wrote, so it never appeared there.
     assert drawn_ids(node_dirpath, "non_cell_roi") == [1, 2]
     assert drawn_ids(node_dirpath, "cell_roi") == [0]
+
+
+def add_all_roi(node_dirpath, algo="vacant_roi", rows=None):
+    pickle_path = f"{node_dirpath}/{algo}.pkl"
+    info = PickleReader.read(pickle_path)
+    info["all_roi"] = RoiData(
+        info["edit_roi_data"].roi_masks.label_image(rows),
+        output_dir=node_dirpath,
+        file_name="all_roi",
+    )
+    PickleWriter.write(pickle_path=pickle_path, info=info)
+
+
+@pytest.mark.asyncio
+async def test_commit_redraws_all_roi_with_a_merged_roi(node_dirpath):
+    file_path = build_node(node_dirpath, [CellType.ROI] * NUM_ROI)
+    add_all_roi(node_dirpath)
+
+    EditROI(file_path=file_path).merge([0, 1])
+    await EditROI(file_path=file_path).commit()
+
+    # the merged ROI is row 3 and covers its two parents
+    assert drawn_ids(node_dirpath, "all_roi") == [2, 3]
+    committed = EditROI(file_path=file_path).output_info["all_roi"].data
+    assert sorted(set(committed[~np.isnan(committed)])) == [2, 3]
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_a_failed_commit_restores_all_roi(node_dirpath, monkeypatch):
+    file_path = build_node(node_dirpath, [CellType.ROI] * NUM_ROI)
+    add_all_roi(node_dirpath)
+    EditROI(file_path=file_path).merge([0, 1])
+
+    def fail(cls, *args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Runner, "save_all_nwb", classmethod(fail))
+    with pytest.raises(OSError):
+        await EditROI(file_path=file_path).commit()
+    assert drawn_ids(node_dirpath, "all_roi") == [2, 3]
+
+    EditROI(file_path=file_path).cancel()
+
+    assert drawn_ids(node_dirpath, "all_roi") == [0, 1, 2]
 
 
 @pytest.mark.asyncio
@@ -267,13 +317,21 @@ async def test_a_suite2p_node_draws_only_rows_with_a_fluorescence_record(
     # vacant_roi's commit fills a missing trace, suite2p's keeps ops["F"] as it
     # is, so a suite2p node is where rows without a trace survive a commit
     file_path = build_suite2p_node(node_dirpath)
+    suite2p_dirpath = os.path.dirname(file_path)
+    add_all_roi(suite2p_dirpath, "suite2p_roi", rows=[0, 1])
 
     # the traceless row stays a non-cell: deleted, it would be dropped as a
     # pending row before the commit draws anything
     EditROI(file_path=file_path).delete([0, 1])
     await EditROI(file_path=file_path).commit()
 
-    assert drawn_ids(os.path.dirname(file_path), "non_cell_roi") == [0, 1]
+    assert drawn_ids(suite2p_dirpath, "non_cell_roi") == [0, 1]
+    assert drawn_ids(suite2p_dirpath, "all_roi") == [0, 1]
+
+    EditROI(file_path=file_path).delete([0])
+    EditROI(file_path=file_path).cancel()
+
+    assert drawn_ids(suite2p_dirpath, "all_roi") == [0, 1]
 
 
 @pytest.mark.asyncio

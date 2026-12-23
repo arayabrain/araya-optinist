@@ -93,14 +93,15 @@ def test_the_filter_keeps_the_node_own_non_cell_file_name(tmp_path):
     assert roi_ids(info["non_cell_roi"]) == {1, 2}
 
 
-def test_lccd_keeps_its_own_roi_images_and_trims_dff(tmp_path):
+def test_lccd_keeps_its_own_all_roi_and_trims_dff(tmp_path):
     output = roi_node_output("lccd_detect")
 
     info = WorkflowNodeDataFilter.filter_data(
         output, PARAM, "lccd_detect", str(tmp_path)
     )
 
-    assert "all_roi" not in info and "non_cell_roi" not in info
+    assert "all_roi" not in info
+    assert roi_ids(info["non_cell_roi"]) == {1, 2}
     np.testing.assert_array_equal(info["dff"].data, output["dff"].data[:, 1:4])
 
 

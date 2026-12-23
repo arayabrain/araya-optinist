@@ -1,4 +1,7 @@
+import ast
+import inspect
 import os
+import textwrap
 from collections import Counter
 
 import pytest
@@ -7,6 +10,18 @@ from studio.app.common.core.snakemake.smk_utils import SmkInternalUtils, SmkUtil
 from studio.app.common.routers import algolist
 from studio.app.common.routers.algolist import NestDictGetter
 from studio.app.common.schemas.algolist import Algo
+from studio.app.optinist.wrappers.caiman.cnmf import caiman_cnmf
+from studio.app.optinist.wrappers.caiman.cnmf_multisession import (
+    caiman_cnmf_multisession,
+)
+from studio.app.optinist.wrappers.caiman.cnmfe import caiman_cnmfe
+from studio.app.optinist.wrappers.caiman.motion_correction import caiman_mc
+from studio.app.optinist.wrappers.data_utils.data_concat import data_concat
+from studio.app.optinist.wrappers.data_utils.vacant_roi import vacant_roi
+from studio.app.optinist.wrappers.lccd.lccd_detection import lccd_detect
+from studio.app.optinist.wrappers.suite2p.file_convert import suite2p_file_convert
+from studio.app.optinist.wrappers.suite2p.registration import suite2p_registration
+from studio.app.optinist.wrappers.suite2p.roi import suite2p_roi
 from studio.app.wrappers import wrapper_dict
 from studio.tests.app.common.loop_probe import Hold, health_while_held
 
@@ -74,6 +89,68 @@ def test_declared_returns(path, expected_returns):
 
     assert path in algos
     assert [r.name for r in algos[path].returns] == expected_returns
+
+
+def _returned_keys(func):
+    """The string keys of the dict a wrapper returns, read from its source."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    returned = {
+        node.value.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
+    }
+    keys = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Subscript):
+                name, key = target.value, target.slice
+                if isinstance(key, ast.Constant):
+                    keys |= (
+                        {key.value} if getattr(name, "id", "") in returned else set()
+                    )
+            elif getattr(target, "id", "") in returned and isinstance(
+                node.value, ast.Dict
+            ):
+                keys |= {
+                    k.value for k in node.value.keys if isinstance(k, ast.Constant)
+                }
+    assert keys, f"no returned dict found in {func.__name__}"
+    return keys
+
+
+ROI_PLOTS = {"all_roi", "cell_roi", "non_cell_roi"}
+
+
+# no node uses these as input today: Visualize plots and Edit ROI state
+@pytest.mark.parametrize(
+    "func, plot_only",
+    [
+        (suite2p_file_convert, {"meanImg"}),
+        (suite2p_registration, {"meanImgE"}),
+        (suite2p_roi, {"edit_roi_data", "max_proj", "Vcorr"} | ROI_PLOTS),
+        (caiman_mc, {"rois"}),
+        (caiman_cnmf, {"edit_roi_data", "images"} | ROI_PLOTS),
+        (caiman_cnmf_multisession, {"edit_roi_data", "images", "cell_roi"}),
+        # dff could feed analysis nodes, but an Edit ROI commit does not resize it
+        (lccd_detect, {"edit_roi_data", "dff"} | ROI_PLOTS),
+        (vacant_roi, {"edit_roi_data"} | ROI_PLOTS),
+        (data_concat, {"concatenated_std"}),
+    ],
+)
+def test_a_pipeline_node_declares_all_but_its_plot_only_outputs(func, plot_only):
+    declared = set(inspect.signature(func).return_annotation)
+
+    assert declared == _returned_keys(func) - {"nwbfile"} - plot_only
+
+
+def test_cnmfe_declares_what_cnmf_does():
+    # caiman_cnmfe returns caiman_cnmf's dict as it is
+    assert (
+        inspect.signature(caiman_cnmfe).return_annotation
+        == inspect.signature(caiman_cnmf).return_annotation
+    )
 
 
 def test_cell_grouping_is_removed():
