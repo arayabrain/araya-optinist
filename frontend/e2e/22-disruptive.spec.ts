@@ -177,9 +177,9 @@ function guardDisruptive(): void {
   expect(test.info().project.retries, "run this lane with --retries 0").toBe(0)
 }
 
-// The scheduler stops this environment at 13:00 UTC on weekdays and verifies
+// The scheduler stops this environment at 13:00 UTC on running days and verifies
 // the stop at 13:15, rewriting min and desired to 0. A test that straddles that
-// never sees what it is polling for, and on a Friday nothing recovers until
+// never sees what it is polling for, and on a Thursday nothing recovers until
 // Sunday 23:00 UTC. Every test here polls for longer than it takes to notice.
 function skipIfTooCloseToScheduledStop(minutes: number): void {
   const now = new Date()
@@ -190,7 +190,7 @@ function skipIfTooCloseToScheduledStop(minutes: number): void {
   test.skip(
     !devIsUp(now),
     `the dev environment is stopped at ${at} UTC; it runs 23:00 -> 13:00 UTC ` +
-      `on weekdays`,
+      `on Mon, Tue and Thu JST`,
   )
   // The next 13:00 UTC, not today's: the environment starts at 23:00 UTC, so
   // for most of a session today's stop is already behind us

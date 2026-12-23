@@ -19,6 +19,7 @@ import {
   skipWithoutCreds,
   sqlLiteral,
   sqlSkipReason,
+  START_DAYS_UTC,
   TARGET_ENV,
   userBucketPrefix,
 } from "./helpers"
@@ -194,12 +195,12 @@ function stillBreaching(alarm: AlarmDetail): boolean {
   return breaches(result!.Values[newest], alarm.threshold, alarm.operator)
 }
 
-// The dev scheduler starts this environment at 23:00 UTC Sun-Thu (08:00 JST) and
-// the public tier's health-check grace period is 900s, so for the first half
-// hour the tasks, targets, logs and alarms this lane reads are all mid-boot -
-// the public target group really does hold two unhealthy targets and its alarm
-// really is in ALARM. Grading that is grading the clock: the alarm sits in
-// ALARM for the ~15-minute daily start-up window every weekday.
+// The dev scheduler starts this environment at 23:00 UTC (08:00 JST) on
+// START_DAYS_UTC and the public tier's health-check grace period is 900s, so
+// for the first half hour the tasks, targets, logs and alarms this lane reads
+// are all mid-boot - the public target group really does hold two unhealthy
+// targets and its alarm really is in ALARM. Grading that is grading the clock:
+// the alarm sits in ALARM for the ~15-minute start-up window every running day.
 // A skip says so; a failure sends someone hunting an outage that ends itself.
 function startUpWindowReason(): string {
   if (ENV !== "development") return ""
@@ -207,7 +208,8 @@ function startUpWindowReason(): string {
   const day = now.getUTCDay()
   const minutes = now.getUTCHours() * 60 + now.getUTCMinutes()
   const start = 23 * 60
-  if (day > 4 || minutes < start || minutes >= start + 30) return ""
+  if (!START_DAYS_UTC.includes(day) || minutes < start || minutes >= start + 30)
+    return ""
   return (
     `the ${ENV} environment starts on its schedule at 23:00 UTC and is ` +
     `${minutes - start} minutes into that start-up: its targets, tasks and ` +
@@ -865,8 +867,8 @@ test.describe("Alarms, logs and metrics", () => {
   // fires because ALB-published data crossed the threshold - the half of the row
   // a `set-alarm-state` test can never prove, since a hand-written state carries
   // a caller-supplied reason and no evaluated datapoints. Costs nothing and
-  // disturbs nothing: this environment produces a real transition every weekday
-  // start-up. The row's remaining half, traffic continuing to the surviving
+  // disturbs nothing: this environment produces a real transition at every
+  // scheduled start-up. The row's remaining half, traffic continuing to the surviving
   // target, needs the outage itself (ASG-01).
   test("HEALTH-27 - the public TG alarm's last ALARM was driven by real datapoints", () => {
     skipUnlessDeployed("824")

@@ -30,7 +30,7 @@ export type Plan = {
   // has been replaced 2 and 6 minutes after the load that broke it
   settle_s: number
   // No step may still be running at this time of day (UTC): development's
-  // scheduler stops the environment at 13:00 UTC on weekdays
+  // scheduler stops the environment at 13:00 UTC on running days
   cutoff_utc: string
   probe_stop_s: Record<Target, number>
   screens: ScreenPlan[]
@@ -49,8 +49,8 @@ export const MIN_SETTLE_S = 600
 export const MAX_STEP_DEADLINE_S = 120
 // #846 asks for 100 users at once; no cap or go-ahead goes past it
 export const MAX_USERS_PER_STEP = 100
-// The scheduler stops development at 13:00 UTC on weekdays. The cut-off must
-// leave the last step, the settle and the post-checks before it.
+// The scheduler stops development at 13:00 UTC on running days. The cut-off
+// must leave the last step, the settle and the post-checks before it.
 const SCHEDULED_STOP_UTC_S = 13 * 3600
 const POST_CHECKS_S = 300
 

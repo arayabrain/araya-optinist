@@ -187,7 +187,7 @@ test.describe("Web UI load lane @disruptive", () => {
     const log = progressLog("24-load", "LOAD-01")
     expect(
       devIsUp(new Date()),
-      "development is stopped: it runs 23:00 -> 13:00 UTC on weekdays",
+      "development is stopped: it runs 23:00 -> 13:00 UTC on Mon, Tue and Thu JST",
     ).toBe(true)
 
     // A run that was killed while the record was public left its restore
